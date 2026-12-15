@@ -85,6 +85,7 @@ import {
   entryRepositoryUrl,
   entryOverview,
   entrySourceDisplay,
+  CURATED_MARKETPLACE_V2_URL,
   curatedMarketplaceManifestUrls,
   isBundledMarketplaceEntry,
   marketplaceCategories,
@@ -200,9 +201,12 @@ export function createPluginCatalogService(deps: {
 }): PluginCatalogService {
   const bundledPlugins =
     deps.bundledPlugins ?? listBundledPluginRegistrations();
-  const curatedManifestUrls = curatedMarketplaceManifestUrls(
-    deps.marketplaceUrl,
-  );
+  // An empty marketplace URL keeps the curated catalog on its bundled
+  // snapshot: it is seeded as usual but never fetched or refreshed.
+  const curatedOffline = deps.marketplaceUrl.length === 0;
+  const curatedManifestUrls = curatedOffline
+    ? { primary: CURATED_MARKETPLACE_V2_URL, fallback: null }
+    : curatedMarketplaceManifestUrls(deps.marketplaceUrl);
   const fetchMarketplace = deps.fetch ?? publicMarketplaceFetch;
   const stagingDir = join(deps.dataDir, "marketplaces", "staging");
   let stagingReady: Promise<void> | null = null;
@@ -244,6 +248,14 @@ export function createPluginCatalogService(deps: {
       lastAttemptedRefreshAt: refreshedAt,
       lastError: null,
     });
+  }
+
+  function isOfflineCuratedRow(row: PluginMarketplaceRow): boolean {
+    return (
+      row.name === CURATED_PLUGIN_MARKETPLACE_NAME &&
+      row.sourceKind === "https" &&
+      row.manifestUrl === curatedManifestUrls.primary
+    );
   }
 
   function seedCuratedMarketplace(): void {
@@ -678,6 +690,10 @@ export function createPluginCatalogService(deps: {
       deps.notifyCatalogChanged?.();
       return;
     }
+    if (curatedOffline && isOfflineCuratedRow(row)) {
+      seedCuratedMarketplace();
+      return;
+    }
     let collisionError: string | null = null;
     const source = marketplaceSourceFromRow(row);
     if (source.kind === "git") await prepareMarketplaceStaging();
@@ -827,7 +843,9 @@ export function createPluginCatalogService(deps: {
     if (periodicStopped) return;
     cancelPeriodic?.();
     const remote = enabledMarketplaces().filter(
-      (row) => row.name !== BUNDLED_MARKETPLACE_NAME,
+      (row) =>
+        row.name !== BUNDLED_MARKETPLACE_NAME &&
+        !(curatedOffline && isOfflineCuratedRow(row)),
     );
     if (remote.length === 0) {
       schedulePeriodicRefresh(MARKETPLACE_REFRESH_INTERVAL_MS);

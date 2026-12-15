@@ -35,6 +35,8 @@ export function accountPoolDefaultEnabled(
 
 const REPO_PLUGINS_DIRECTORY_NAME = "plugins";
 
+// Fork policy: bb connect, bb account, bb cloud AI and GitHub star are not
+// bundled, so nothing talks to getbb.app or asks for a bb account.
 export const BUILTIN_PLUGINS = [
   {
     name: "storage-retention",
@@ -59,21 +61,6 @@ export const BUILTIN_PLUGINS = [
   {
     name: "automations",
     pluginId: "automations",
-    defaultEnabled: true,
-  },
-  {
-    name: "bb-account",
-    pluginId: "bb-account",
-    defaultEnabled: true,
-  },
-  {
-    name: "bb-ai",
-    pluginId: "bb-ai",
-    defaultEnabled: true,
-  },
-  {
-    name: "connect",
-    pluginId: "connect",
     defaultEnabled: true,
   },
   {
@@ -250,11 +237,6 @@ export const BUILTIN_PLUGINS = [
   {
     name: "composer",
     pluginId: "bb--composer",
-    defaultEnabled: true,
-  },
-  {
-    name: "github-star",
-    pluginId: "bb--github-star",
     defaultEnabled: true,
   },
   {

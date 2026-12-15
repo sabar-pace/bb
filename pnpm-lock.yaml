@@ -1970,9 +1970,6 @@ importers:
       bb-plugin-bb--github-pr-status:
         specifier: workspace:*
         version: link:../../plugins/github-pr-status
-      bb-plugin-bb--github-star:
-        specifier: workspace:*
-        version: link:../../plugins/github-star
       bb-plugin-bb--harness:
         specifier: workspace:*
         version: link:../../plugins/bb-harness
@@ -2000,12 +1997,6 @@ importers:
       bb-plugin-bb--tailscale:
         specifier: workspace:*
         version: link:../../plugins/tailscale
-      bb-plugin-bb-account:
-        specifier: workspace:*
-        version: link:../../plugins/bb-account
-      bb-plugin-bb-ai:
-        specifier: workspace:*
-        version: link:../../plugins/bb-ai
       bb-plugin-bb-guide:
         specifier: workspace:*
         version: link:../../plugins/bb-guide
@@ -2018,9 +2009,6 @@ importers:
       bb-plugin-concurrency-limit:
         specifier: workspace:*
         version: link:../../plugins/concurrency-limit
-      bb-plugin-connect:
-        specifier: workspace:*
-        version: link:../../plugins/connect
       bb-plugin-custom-instructions:
         specifier: workspace:*
         version: link:../../plugins/custom-instructions

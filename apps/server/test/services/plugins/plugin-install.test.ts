@@ -895,15 +895,15 @@ describe("plugin install flows", () => {
     }) => {
       const { db, workDir, service } = fixture;
 
-      const repoDir = join(workDir, "repo-connect");
-      await writePluginFixture(repoDir, { name: "bb-plugin-connect" });
+      const repoDir = join(workDir, "repo-automations");
+      await writePluginFixture(repoDir, { name: "bb-plugin-automations" });
       await initGitRepo(repoDir);
       await commitAll(repoDir, "init");
 
       await expect(
         service.install(`git:${repoDir}@main`, { kind: "root" }),
-      ).rejects.toThrowError(/reserved by the bundled plugin.*builtin:connect/);
-      expect(getInstalledPlugin(db, "connect")).toBeUndefined();
+      ).rejects.toThrowError(/reserved by the bundled plugin.*builtin:automations/);
+      expect(getInstalledPlugin(db, "automations")).toBeUndefined();
     });
 
     test.for([40, 7])(
@@ -2439,9 +2439,9 @@ describe("plugin install flows", () => {
     const { db, service } = fixture;
 
     await expect(
-      service.install("npm:bb-plugin-connect@1.2.3", { kind: "root" }),
-    ).rejects.toThrowError(/reserved by the bundled plugin.*builtin:connect/);
-    expect(getInstalledPlugin(db, "connect")).toBeUndefined();
+      service.install("npm:bb-plugin-automations@1.2.3", { kind: "root" }),
+    ).rejects.toThrowError(/reserved by the bundled plugin.*builtin:automations/);
+    expect(getInstalledPlugin(db, "automations")).toBeUndefined();
   });
 
   test("refuses a path plugin whose manifest id shadows a builtin", async ({
@@ -2449,12 +2449,12 @@ describe("plugin install flows", () => {
   }) => {
     const { db, workDir, service } = fixture;
 
-    const rootDir = join(workDir, "bb-plugin-connect");
-    await writePluginFixture(rootDir, { name: "bb-plugin-connect" });
+    const rootDir = join(workDir, "bb-plugin-automations");
+    await writePluginFixture(rootDir, { name: "bb-plugin-automations" });
     await expect(service.installPath(rootDir)).rejects.toThrowError(
-      /reserved by the bundled plugin.*builtin:connect/,
+      /reserved by the bundled plugin.*builtin:automations/,
     );
-    expect(getInstalledPlugin(db, "connect")).toBeUndefined();
+    expect(getInstalledPlugin(db, "automations")).toBeUndefined();
   });
 
   test("refuses a path plugin whose id uses the reserved bb-- prefix", async ({

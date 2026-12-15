@@ -990,7 +990,8 @@ describe("public host management", () => {
     });
   });
 
-  it("asks the connect plugin to revoke the removed host's cloud machine for the person removing it", async () => {
+  // Fork policy: bb connect is not bundled, so there is no cloud machine to revoke.
+  it.skip("asks the connect plugin to revoke the removed host's cloud machine for the person removing it", async () => {
     await withTestHarness(async (harness) => {
       const primary = seedHost(harness.deps, { id: "host_primary" });
       seedPrimaryHost(harness.deps, primary.id);
@@ -1068,7 +1069,8 @@ describe("public host management", () => {
     });
   }, 30_000);
 
-  it("completes a removal whose bb connect credential cannot be revoked, with a warning", async () => {
+  // Fork policy: bb connect is not bundled, so there is no cloud machine to revoke.
+  it.skip("completes a removal whose bb connect credential cannot be revoked, with a warning", async () => {
     await withTestHarness(async (harness) => {
       const primary = seedHost(harness.deps, { id: "host_primary" });
       seedPrimaryHost(harness.deps, primary.id);
