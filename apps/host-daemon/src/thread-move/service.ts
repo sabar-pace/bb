@@ -16,6 +16,7 @@ import { promisify } from "node:util";
 import { create, extract, list, replace } from "tar";
 import {
   THREAD_MOVE_ARCHIVE_MAX_BYTES,
+  THREAD_MOVE_TARGET_NOT_EMPTY,
   THREAD_MOVE_CLAUDE_PREFIX,
   THREAD_MOVE_WORKSPACE_PREFIX,
   type ThreadMovePackResult,
@@ -31,7 +32,6 @@ import { downloadVerifiedFile } from "../server-move/download.js";
 const execFileAsync = promisify(execFile);
 
 export const THREAD_MOVE_FAILED = "thread_move_failed";
-export const THREAD_MOVE_TARGET_NOT_EMPTY = "thread_move_target_not_empty";
 
 type PackCommand = CommandOf<"thread_move.pack">;
 type UnpackCommand = CommandOf<"thread_move.unpack">;

@@ -12,11 +12,8 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { FetchFn } from "../server-client.js";
 import { CommandDispatchError } from "../command-dispatch-support.js";
-import {
-  claudeProjectDirName,
-  THREAD_MOVE_TARGET_NOT_EMPTY,
-  ThreadMoveService,
-} from "./service.js";
+import { THREAD_MOVE_TARGET_NOT_EMPTY } from "@bb/host-daemon-contract";
+import { claudeProjectDirName, ThreadMoveService } from "./service.js";
 
 const SESSION_ID = "6f0c2a52-9d3e-4f6b-8a1d-2b7c9e4f1a30";
 const MOVE_ID = "move_test_0001";
@@ -50,7 +47,7 @@ function fakeServer(): { fetchFn: FetchFn; uploads: number } {
       return new Response(null, { status: 204 });
     }
     if (url.pathname.endsWith("/archive") && state.archive !== null) {
-      return new Response(state.archive, {
+      return new Response(new Uint8Array(state.archive), {
         status: 200,
         headers: { "content-length": String(state.archive.byteLength) },
       });

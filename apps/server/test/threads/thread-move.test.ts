@@ -1,6 +1,9 @@
 import { createHash } from "node:crypto";
+import { rm } from "node:fs/promises";
+import { join } from "node:path";
 import { getThread } from "@bb/db";
 import { listEvents } from "@bb/db/testing";
+import { THREAD_MOVE_TARGET_NOT_EMPTY } from "@bb/host-daemon-contract";
 import { describe, expect, it } from "vitest";
 import { internalAuthHeaders } from "../helpers/commands.js";
 import { registerHostRpcResponder } from "../helpers/host-rpc.js";
@@ -96,6 +99,12 @@ describe("thread move", () => {
             body: ARCHIVE,
           });
           expect(upload.status).toBe(204);
+          // On the server's own machine the daemon shares the server's data
+          // dir, and it removes its own pack work dir after uploading.
+          await rm(
+            join(harness.config.dataDir, "thread-moves", message.command.moveId),
+            { recursive: true, force: true },
+          );
           return {
             ok: true,
             result: {
@@ -188,6 +197,62 @@ describe("thread move", () => {
       expect(response.ok).toBe(false);
       expect(forgedStatus).toBe(403);
       expect(getThread(harness.db, thread.id)?.environmentId).not.toBeNull();
+    });
+  });
+
+  it("reports a target folder with files as a conflict the caller can resolve", async () => {
+    await withTestHarness(async (harness) => {
+      const { a, b, fromEnvironment, thread } = fixture(harness);
+      registerHostRpcResponder(harness, {
+        hostId: a.host.id,
+        sessionId: a.session.id,
+        handle: async (message) => {
+          if (message.command.type !== "thread_move.pack") {
+            throw new Error(`unexpected ${message.command.type}`);
+          }
+          const upload = await harness.app.request(message.command.uploadPath, {
+            method: "PUT",
+            headers: {
+              ...(internalAuthHeaders(harness, { hostId: a.host.id }) as Record<
+                string,
+                string
+              >),
+              "content-length": String(ARCHIVE.byteLength),
+              "x-bb-artifact-sha256": ARCHIVE_SHA,
+            },
+            body: ARCHIVE,
+          });
+          expect(upload.status).toBe(204);
+          return {
+            ok: true,
+            result: {
+              sha256: ARCHIVE_SHA,
+              sizeBytes: ARCHIVE.byteLength,
+              fileCount: 3,
+              claudeSessionIncluded: true,
+            },
+          };
+        },
+      });
+      registerHostRpcResponder(harness, {
+        hostId: b.host.id,
+        sessionId: b.session.id,
+        handle: async () => ({
+          ok: false,
+          errorCode: THREAD_MOVE_TARGET_NOT_EMPTY,
+          errorMessage: "/work/monorepo already has files.",
+        }),
+      });
+
+      const response = await move(harness, thread.id, { hostId: b.host.id });
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({
+        code: THREAD_MOVE_TARGET_NOT_EMPTY,
+        message: expect.stringContaining("--replace"),
+      });
+      expect(getThread(harness.db, thread.id)?.environmentId).toBe(
+        fromEnvironment.id,
+      );
     });
   });
 

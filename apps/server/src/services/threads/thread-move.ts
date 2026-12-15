@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { rm } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   createEventId,
   findProjectEnvironmentByHostPath,
@@ -10,9 +10,10 @@ import {
   updateThread,
 } from "@bb/db";
 import { threadScope, type Thread } from "@bb/domain";
-import type {
-  ThreadMovePackResult,
-  ThreadMoveUnpackResult,
+import {
+  THREAD_MOVE_TARGET_NOT_EMPTY,
+  type ThreadMovePackResult,
+  type ThreadMoveUnpackResult,
 } from "@bb/host-daemon-contract";
 import { ApiError } from "../../errors.js";
 import type { AppDeps } from "../../types.js";
@@ -78,8 +79,13 @@ interface ThreadMoveSlot {
 const activeMoves = new Map<string, ThreadMoveSlot>();
 const movingThreads = new Set<string>();
 
+/**
+ * Where the server keeps an uploaded archive. The server's own machine runs a
+ * daemon that shares this data dir and uses <dataDir>/thread-moves for its pack
+ * and unpack work, so the server must keep its copy elsewhere.
+ */
 export function threadMoveArchivePath(dataDir: string, moveId: string): string {
-  return join(dataDir, "thread-moves", moveId, "archive.tar");
+  return join(dataDir, "thread-move-archives", moveId, "archive.tar");
 }
 
 export function threadMoveArchiveRoute(moveId: string): string {
@@ -125,6 +131,20 @@ export function recordThreadMoveUpload(
 
 function conflict(code: string, message: string): ApiError {
   return new ApiError(409, code, message);
+}
+
+/** A target folder that already has files is the caller's choice to make, not a machine fault. */
+function targetRefusal(error: unknown): ApiError | null {
+  if (
+    error instanceof ApiError &&
+    error.body.code === THREAD_MOVE_TARGET_NOT_EMPTY
+  ) {
+    return conflict(
+      THREAD_MOVE_TARGET_NOT_EMPTY,
+      `${error.message} Pass replace (bb thread move --replace) to overwrite it; ignored files such as node_modules are kept.`,
+    );
+  }
+  return null;
 }
 
 function refuseUnlessMovable(thread: Thread): void {
@@ -375,7 +395,7 @@ export async function moveThread(
 
     const settled = requireStillSettled(deps, thread.id);
 
-    const unpacked = (await callHostOnlineRpcForWork(deps, {
+    const unpacked = await callHostOnlineRpcForWork(deps, {
       hostId: args.targetHostId,
       timeoutMs: UNPACK_TIMEOUT_MS,
       command: {
@@ -390,7 +410,12 @@ export async function moveThread(
           sizeBytes: packed.sizeBytes,
         },
       },
-    })) as ThreadMoveUnpackResult;
+    }).then(
+      (result) => result as ThreadMoveUnpackResult,
+      (error: unknown) => {
+        throw targetRefusal(error) ?? error;
+      },
+    );
 
     const target = await targetEnvironment(deps, {
       thread: settled,
@@ -422,7 +447,7 @@ export async function moveThread(
   } finally {
     activeMoves.delete(moveId);
     movingThreads.delete(thread.id);
-    await rm(join(deps.config.dataDir, "thread-moves", moveId), {
+    await rm(dirname(archivePath), {
       recursive: true,
       force: true,
     });

@@ -68,3 +68,5 @@ export const THREAD_MOVE_WORKSPACE_PREFIX = "workspace";
 export const THREAD_MOVE_CLAUDE_PREFIX = "claude-session";
 /** Largest archive a move carries. */
 export const THREAD_MOVE_ARCHIVE_MAX_BYTES = 8 * 1024 * 1024 * 1024;
+/** Unpack error code: the target folder has files and the move did not ask to replace them. */
+export const THREAD_MOVE_TARGET_NOT_EMPTY = "thread_move_target_not_empty";
