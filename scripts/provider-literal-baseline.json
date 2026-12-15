@@ -1,10 +1,11 @@
 {
   "_comment": "Provider-literal ratchet (G1). Per-file occurrence count of provider-ID references in core. May only go DOWN. Regenerate: node scripts/check-provider-literal-ratchet.mjs --write. Every counted file must have an `allowlist` entry (count, reason, owner, diesAt); the entries are authored by hand and survive --write. Delete this file and the guard when empty.",
-  "total": 13,
+  "total": 14,
   "files": {
     "apps/demo-server/src/fixtures/providers.ts": 3,
     "apps/demo-server/src/fixtures/world.ts": 2,
     "apps/server/src/services/threads/thread-edit-message.ts": 1,
+    "apps/server/src/services/threads/thread-move.ts": 1,
     "packages/config/src/bb-app-managed-config.ts": 3,
     "packages/scripts/src/commands/archive-codex-tmp-bb-sessions.ts": 1,
     "packages/scripts/src/lib/seed-perf-fixture.ts": 3
@@ -27,6 +28,12 @@
       "reason": "legacy persisted data: pre-v3 codex timelines recorded the native turn id with no checkpoint; the fallback reads them.",
       "owner": "provider-codex",
       "diesAt": "legacy-tool-item-backfill migration (stamps the checkpoint onto old rows)"
+    },
+    "apps/server/src/services/threads/thread-move.ts": {
+      "count": 1,
+      "reason": "fork feature: thread move carries only Claude Code session files, so it refuses to move other providers' live sessions.",
+      "owner": "fork (sabar-pace/bb thread move)",
+      "diesAt": "when the plugin SDK lets a provider declare that its session can move between machines"
     },
     "packages/config/src/bb-app-managed-config.ts": {
       "count": 3,

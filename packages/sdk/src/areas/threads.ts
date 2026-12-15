@@ -75,6 +75,7 @@ import type {
   ResolveThreadMentionsResponse,
   RetryTurnRequest,
   RetryTurnResponse,
+  MoveThreadResponse,
   SendMessageRequest,
   SendMessageResponse,
   SendQueuedMessageRequest,
@@ -258,6 +259,7 @@ export type ThreadArchiveAllResult = ThreadArchiveAllResponse;
 export type ThreadImportResult = ThreadImportResponse;
 export type ThreadReadStateResult = ThreadResponse;
 export type ThreadRestoreEnvironmentResult = ThreadResponse;
+export type ThreadMoveResult = MoveThreadResponse;
 export type ThreadPinOrderResult = ThreadListResponse;
 export type ThreadPromptHistoryResult = PromptHistoryResponse;
 export type ThreadQueuedMessagesResult = ThreadQueuedMessageListResponse;
@@ -384,6 +386,17 @@ export interface ThreadRetryArgs {
 export interface ThreadActionArgs {
   signal?: AbortSignal;
   threadId: string;
+}
+
+export interface ThreadMoveArgs extends ThreadActionArgs {
+  /** The machine to move to. */
+  hostId: string;
+  /** Folder on the target machine; defaults to the thread's current path. */
+  path?: string;
+  /** Sync an existing checkout at the target path, keeping ignored files. */
+  replace?: boolean;
+  /** Stop a running turn first instead of refusing. */
+  stop?: boolean;
 }
 
 export interface ThreadImportArgs {
@@ -915,6 +928,12 @@ export interface ThreadsArea {
    * no turn: the thread settles back to `idle` once the environment is ready.
    * Refused unless the thread's `canRestoreEnvironment` is true.
    */
+  /**
+   * Move a thread to another machine: pack its working tree and Claude Code
+   * session on its current machine, unpack them on `hostId`, and repoint the
+   * thread there. Its next turn resumes the same session on the target.
+   */
+  move(args: ThreadMoveArgs): Promise<ThreadMoveResult>;
   restoreEnvironment(
     args: ThreadActionArgs,
   ): Promise<ThreadRestoreEnvironmentResult>;
@@ -1947,6 +1966,19 @@ export function createThreadsArea(args: CreateSdkAreaArgs): ThreadsArea {
           { param: { id: input.threadId }, json: sendJson(input) },
           { headers: { [IDEMPOTENCY_KEY_HEADER]: createIdempotencyKey() } },
         ),
+      );
+    },
+    async move(input) {
+      return transport.readJson(
+        transport.api.v1.threads[":id"].move.$post({
+          param: { id: input.threadId },
+          json: {
+            hostId: input.hostId,
+            path: input.path ?? null,
+            replace: input.replace ?? false,
+            stop: input.stop ?? false,
+          },
+        }),
       );
     },
     async restoreEnvironment(input) {

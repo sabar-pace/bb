@@ -91,6 +91,7 @@ import {
 import { requireResolvedWorkspaceForCommand } from "./workspace-resolution.js";
 import { userExecutableProcessOptions } from "./user-executable-env.js";
 import type { ServerMoveService } from "./server-move/service.js";
+import type { ThreadMoveService } from "./thread-move/service.js";
 import { readWorkspaceAgentContext } from "./command-handlers/workspace-agent-context.js";
 import { WorkspaceError } from "bb-environment-provider-host/workspace-git";
 
@@ -416,6 +417,13 @@ async function withRetainedThreadEnvironment<TResult>(
   } finally {
     release();
   }
+}
+
+function requireThreadMove(options: CommandDispatchOptions): ThreadMoveService {
+  if (!options.threadMove) {
+    throw new Error("Thread move is unavailable on this daemon");
+  }
+  return options.threadMove;
 }
 
 function requireServerMove(options: CommandDispatchOptions): ServerMoveService {
@@ -784,6 +792,10 @@ const onlineRpcHandlers: OnlineRpcHandlerMap = {
     requireServerMove(options).abort(command),
   "server_move.delete_old_copy": (_command, options) =>
     requireServerMove(options).deleteOldCopy(),
+  "thread_move.pack": (command, options) =>
+    requireThreadMove(options).pack(command),
+  "thread_move.unpack": (command, options) =>
+    requireThreadMove(options).unpack(command),
 };
 
 export async function dispatchCommand<

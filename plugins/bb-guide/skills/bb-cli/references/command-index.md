@@ -215,6 +215,7 @@ It lists primary and selected-only models. Use `--selected-model <model-id>` to 
 - `bb thread update`
 - `bb thread archive`
 - `bb thread unarchive`
+- `bb thread move`
 - `bb thread restore-environment`
 - `bb thread export`
 - `bb thread import`

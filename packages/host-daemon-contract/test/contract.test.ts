@@ -496,6 +496,17 @@ const ONLINE_RPC_RESPONSE_RESULT_FIXTURES: OnlineRpcResponseResultFixtures = {
   "server_move.activate": { ok: true },
   "server_move.abort": { ok: true },
   "server_move.delete_old_copy": { deleted: true },
+  "thread_move.pack": {
+    sha256: "a".repeat(64),
+    sizeBytes: 1024,
+    fileCount: 3,
+    claudeSessionIncluded: true,
+  },
+  "thread_move.unpack": {
+    fileCount: 3,
+    removedCount: 0,
+    claudeSessionRestored: true,
+  },
 };
 
 const SETTLED_RESPONSE_RESULT_FIXTURES: SettledResponseResultFixtures = {
@@ -1201,7 +1212,8 @@ describe("host-daemon command schemas", () => {
     expect(contract.isCompatibleHostDaemonProtocolVersion(294)).toBe(false);
     expect(contract.isCompatibleHostDaemonProtocolVersion(295)).toBe(false);
     expect(contract.isCompatibleHostDaemonProtocolVersion(296)).toBe(false);
-    expect(contract.isCompatibleHostDaemonProtocolVersion(297)).toBe(true);
+    expect(contract.isCompatibleHostDaemonProtocolVersion(297)).toBe(false);
+    expect(contract.isCompatibleHostDaemonProtocolVersion(298)).toBe(true);
     expect(contract.hostDaemonSupportsDesktopBrokerProof(247)).toBe(false);
     expect(contract.hostDaemonSupportsDesktopBrokerProof(248)).toBe(true);
   });

@@ -524,6 +524,8 @@ const hostDaemonOnlineRpcResponseSuccessSchema = z.discriminatedUnion(
     onlineRpcResponseSuccessSchemaFor("server_move.activate"),
     onlineRpcResponseSuccessSchemaFor("server_move.abort"),
     onlineRpcResponseSuccessSchemaFor("server_move.delete_old_copy"),
+    onlineRpcResponseSuccessSchemaFor("thread_move.pack"),
+    onlineRpcResponseSuccessSchemaFor("thread_move.unpack"),
     commandRpcResponseSuccessSchemaFor("thread.rewind.discard"),
     commandRpcResponseSuccessSchemaFor("thread.rewind.prepare"),
     commandRpcResponseSuccessSchemaFor("thread.start"),

@@ -8,6 +8,8 @@ const hostCommandWakePolicy = {
   "server_move.inspect": "never",
   "server_move.prepare": "never",
   "server_move.probe": "never",
+  "thread_move.pack": "work",
+  "thread_move.unpack": "work",
   "thread.rewind.discard": "never",
   "thread.rewind.prepare": "work",
   "thread.start": "work",

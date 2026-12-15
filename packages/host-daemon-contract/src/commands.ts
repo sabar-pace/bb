@@ -9,6 +9,10 @@ import {
   serverMoveResultSchemas,
 } from "./server-move.js";
 import {
+  threadMoveCommandSchemas,
+  threadMoveResultSchemas,
+} from "./thread-move.js";
+import {
   availableModelSchema,
   discoveredWorkspacePropertiesSchema,
   dynamicToolSchema,
@@ -2099,6 +2103,24 @@ export const hostDaemonCommandRegistry = {
     type: "server_move.delete_old_copy",
     schema: serverMoveCommandSchemas["server_move.delete_old_copy"],
     resultSchema: serverMoveResultSchemas["server_move.delete_old_copy"],
+    transport: "onlineRpc",
+    retryable: false,
+    flushEventsBeforeResult: false,
+    envLane: null,
+  }),
+  "thread_move.pack": defineHostDaemonCommandDescriptor({
+    type: "thread_move.pack",
+    schema: threadMoveCommandSchemas["thread_move.pack"],
+    resultSchema: threadMoveResultSchemas["thread_move.pack"],
+    transport: "onlineRpc",
+    retryable: false,
+    flushEventsBeforeResult: false,
+    envLane: null,
+  }),
+  "thread_move.unpack": defineHostDaemonCommandDescriptor({
+    type: "thread_move.unpack",
+    schema: threadMoveCommandSchemas["thread_move.unpack"],
+    resultSchema: threadMoveResultSchemas["thread_move.unpack"],
     transport: "onlineRpc",
     retryable: false,
     flushEventsBeforeResult: false,

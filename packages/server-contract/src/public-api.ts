@@ -200,6 +200,8 @@ import {
   type SendMessageRequest,
   type RetryTurnRequest,
   type RetryTurnResponse,
+  type MoveThreadRequest,
+  type MoveThreadResponse,
   type SendMessageResponse,
   type SetQueuedMessageGroupBoundaryRequest,
   type SendQueuedMessageRequest,
@@ -376,6 +378,7 @@ import {
   resolveThreadMentionsRequestSchema,
   respondPluginInteractionRequestSchema,
   retryTurnRequestSchema,
+  moveThreadRequestSchema,
   sendMessageRequestSchema,
   editMessageRequestSchema,
   setQueuedMessageGroupBoundaryRequestSchema,
@@ -2006,6 +2009,19 @@ export const publicApiRoutes = {
      * and starts no turn: the thread settles back to `idle` once the workspace
      * is ready. Refused unless `canRestoreEnvironment` is true.
      */
+    /**
+     * Move a thread to another machine: pack its working tree and Claude Code
+     * session on its current machine, unpack them on `hostId`, and repoint the
+     * thread there. Its next turn resumes the same session on the target.
+     * Refused while a turn runs unless `stop` is set, and into a non-empty
+     * folder unless `replace` is set.
+     */
+    move: defineRoute({
+      path: "/threads/:id/move",
+      method: "post",
+      request: jsonRequest<PathId, MoveThreadRequest>(moveThreadRequestSchema),
+      response: jsonResponse<MoveThreadResponse>(),
+    }),
     restoreEnvironment: defineRoute({
       path: "/threads/:id/restore-environment",
       method: "post",

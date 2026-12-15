@@ -11,6 +11,7 @@ import {
 import { threadEnvironmentUnavailableApiErrorSchema } from "@bb/server-contract";
 import { action, CliExitError } from "../../action.js";
 import { createCliBbSdk } from "../../client.js";
+import { resolveMachineHostId } from "../machine.js";
 import { outputJson, reportOperation } from "../../command-result.js";
 import { requireTextInput, TEXT_FILE_HELP_SUFFIX } from "../../text-input.js";
 import {
@@ -66,6 +67,20 @@ interface ThreadArchiveCommandOptions {
 interface ThreadUnarchiveCommandOptions {
   self?: boolean;
   json?: boolean;
+}
+
+interface ThreadMoveCommandOptions {
+  self?: boolean;
+  json?: boolean;
+  machine: string;
+  path?: string;
+  replace?: boolean;
+  stop?: boolean;
+}
+
+function formatMoveBytes(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 interface ThreadRestoreEnvironmentCommandOptions {
@@ -351,6 +366,60 @@ export function registerActionsCommands(
           console.log(`Thread ${threadId} unarchived`);
         },
       ),
+    );
+
+  parent
+    .command("move [id]")
+    .description(
+      "Move a thread to another machine: its working tree, git history and Claude Code session go with it, and its next turn resumes there",
+    )
+    .requiredOption("--machine <id-or-name>", "The machine to move to")
+    .option(
+      "--path <dir>",
+      "Folder on the target machine (default: the thread's current path)",
+    )
+    .option(
+      "--replace",
+      "Sync an existing checkout at the target folder, keeping its ignored files such as node_modules",
+    )
+    .option("--stop", "Stop a running turn first instead of refusing")
+    .option("--self", "Target the current thread (from BB_THREAD_ID)")
+    .option("--json", "Print machine-readable JSON output")
+    .action(
+      action(async (id: string | undefined, opts: ThreadMoveCommandOptions) => {
+        const threadId = requireThreadIdOrSelf(id, opts);
+        const hostId = await resolveMachineHostId({
+          serverUrl: getUrl(),
+          target: opts.machine,
+          requireConnected: true,
+        });
+        const sdk = createCliBbSdk(getUrl());
+        let result;
+        try {
+          result = await sdk.threads.move({
+            threadId,
+            hostId,
+            ...(opts.path === undefined ? {} : { path: opts.path }),
+            replace: opts.replace === true,
+            stop: opts.stop === true,
+          });
+        } catch (err: unknown) {
+          throw prependErrorContext(`Failed to move thread ${threadId}`, err);
+        }
+        if (outputJson(opts, result)) return;
+        const removed =
+          result.removedCount > 0
+            ? `, removed ${result.removedCount} stale file(s)`
+            : "";
+        console.log(
+          `Moved thread ${threadId} to ${opts.machine.trim()}:${result.toPath} (${result.fileCount} files, ${formatMoveBytes(result.sizeBytes)}${removed}).`,
+        );
+        console.log(
+          result.sessionMoved
+            ? "Its next turn resumes the same session there."
+            : "No agent session moved; its next turn starts a new session there.",
+        );
+      }),
     );
 
   parent

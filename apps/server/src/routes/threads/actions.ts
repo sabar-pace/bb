@@ -46,6 +46,7 @@ import {
 } from "../../services/plugins/plugin-thread-events.js";
 import { toThreadQueuedMessage } from "../../services/threads/thread-queued-messages.js";
 import { retryFailedTurn } from "../../services/threads/turn-retry.js";
+import { moveThread } from "../../services/threads/thread-move.js";
 import { regenerateThreadTitle } from "../../services/threads/title-generation.js";
 import {
   requireConnectedHostSession,
@@ -744,6 +745,19 @@ export function registerThreadActionRoutes(app: Hono, deps: AppDeps): void {
       });
     }
     return context.json(operationComplete());
+  });
+
+  post(routes.move, async (context, payload) => {
+    const thread = requirePublicThread(deps.db, context.req.param("id"));
+    ensureThreadIsWritable(thread);
+    const result = await moveThread(deps, {
+      thread,
+      targetHostId: payload.hostId,
+      targetPath: payload.path,
+      replace: payload.replace,
+      stop: payload.stop,
+    });
+    return context.json({ ok: true as const, ...result });
   });
 
   post(routes.restoreEnvironment, (context) => {

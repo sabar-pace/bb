@@ -171,6 +171,7 @@ import {
   INTERNAL_SERVER_MOVE_PENDING_PATH,
   registerInternalServerMoveRoutes,
 } from "./internal/server-move.js";
+import { registerInternalThreadMoveRoutes } from "./internal/thread-moves.js";
 import {
   createServerMoveCoordinator,
   type ServerMoveCoordinator,
@@ -1061,6 +1062,7 @@ export function createApp(
     pending: pendingServerMove,
     serverMove,
   });
+  registerInternalThreadMoveRoutes(internalApi, deps);
   registerInternalSkillRoutes(internalApi, deps);
   registerInternalPluginHostArtifactRoutes(internalApi, deps);
   registerInternalEventRoutes(internalApi, deps);

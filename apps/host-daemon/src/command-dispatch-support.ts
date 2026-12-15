@@ -33,6 +33,7 @@ import type { SkillTreeTransport } from "./skill-trees.js";
 import type { HostDaemonLogger } from "./logger.js";
 import type { PluginHostManager } from "./plugin-host-manager.js";
 import type { ServerMoveService } from "./server-move/service.js";
+import type { ThreadMoveService } from "./thread-move/service.js";
 import {
   ensureCachedPluginHostArtifact,
   type FetchPluginHostArtifact,
@@ -111,6 +112,7 @@ export interface CommandDispatchOptions {
   ) => Promise<void>;
   ensureConnectTunnelIdentity?: () => Promise<HostDaemonConnectTunnelIdentity>;
   serverMove?: ServerMoveService;
+  threadMove?: ThreadMoveService;
   threadStorageRootPath: string;
 }
 

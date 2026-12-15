@@ -71,7 +71,10 @@ interface HandleUpdateEnvironmentDirectoryToolCallArgs {
   turnId: string;
 }
 
-type ReadyEnvironment = EnvironmentRow & { path: string; status: "ready" };
+export type ReadyEnvironment = EnvironmentRow & {
+  path: string;
+  status: "ready";
+};
 
 type AttachEnvironmentResult =
   | { kind: "attached"; changed: boolean }
@@ -96,11 +99,11 @@ function toolCallSuccess(text: string): ToolCallResponse {
   return toolCallTextResponse(true, text);
 }
 
-function normalizeDirectoryPath(path: string): string {
+export function normalizeDirectoryPath(path: string): string {
   return canonicalizeHostPath(path.trim());
 }
 
-function validateDirectoryPath(path: string): string | null {
+export function validateDirectoryPath(path: string): string | null {
   if (!isAbsoluteHostPath(path)) {
     return "Path must be an absolute path on the current host.";
   }
@@ -123,7 +126,7 @@ export function threadWritableFailure(thread: Thread): string | null {
   return null;
 }
 
-function resolveReadyEnvironment(
+export function resolveReadyEnvironment(
   environment: EnvironmentRow,
 ): ReadyEnvironment | { failure: string } {
   if (environment.status !== "ready") {
@@ -219,31 +222,31 @@ function attachReadyEnvironment(
   return result;
 }
 
-async function provisionUnmanagedEnvironmentForPath(
+export async function provisionUnmanagedEnvironmentForPath(
   deps: AppDeps,
   args: {
-    currentEnvironment: EnvironmentRow;
+    hostId: string;
     path: string;
     thread: Thread;
   },
 ): Promise<ReadyEnvironment | ToolCallResponse> {
   const environment = createEnvironment(deps.db, deps.hub, {
     projectId: args.thread.projectId,
-    hostId: args.currentEnvironment.hostId,
+    hostId: args.hostId,
     providerOwnsPath: false,
     status: "provisioning",
     environmentProvider: null,
   });
   const command = buildEnvironmentProvisionCommand({
     environmentId: environment.id,
-    hostId: args.currentEnvironment.hostId,
+    hostId: args.hostId,
     initiator: null,
     path: args.path,
   });
 
   try {
     await runTrackedEnvironmentAttach(deps, {
-      hostId: args.currentEnvironment.hostId,
+      hostId: args.hostId,
       command,
       timeoutMs: UPDATE_ENVIRONMENT_DIRECTORY_TIMEOUT_MS,
     });
@@ -344,7 +347,7 @@ export async function handleUpdateEnvironmentDirectoryToolCall(
     const provisionedEnvironment = await provisionUnmanagedEnvironmentForPath(
       deps,
       {
-        currentEnvironment: args.currentEnvironment,
+        hostId: args.currentEnvironment.hostId,
         path: normalizedPath,
         thread: args.thread,
       },

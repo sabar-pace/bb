@@ -76,6 +76,7 @@ import {
   defaultServerMoveServiceOptions,
   ServerMoveService,
 } from "./server-move/service.js";
+import { ThreadMoveService } from "./thread-move/service.js";
 
 interface SessionState {
   value: string | null;
@@ -862,6 +863,14 @@ export async function createHostDaemonApp(
     },
   });
 
+  const threadMove = new ThreadMoveService({
+    dataDir: options.dataDir,
+    serverUrl,
+    hostKey: options.hostKey,
+    serverHeaders: routes.anchorHeaders,
+    ...(options.fetchFn === undefined ? {} : { fetchFn: options.fetchFn }),
+  });
+
   const desktopBrowserBroker = await startDesktopBrowserBroker({
     dataDir: options.dataDir,
     hostId: options.hostId,
@@ -942,6 +951,7 @@ export async function createHostDaemonApp(
     },
     ensureConnectTunnelIdentity: () => connectTunnel.ensureTunnelIdentity(),
     serverMove,
+    threadMove,
     pluginHostManager,
     threadStorageRootPath,
     logger: options.logger,

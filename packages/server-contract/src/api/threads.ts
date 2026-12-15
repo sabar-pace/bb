@@ -411,6 +411,48 @@ export const retryTurnRequestSchema = z
 export type RetryTurnRequest = z.infer<typeof retryTurnRequestSchema>;
 
 /**
+ * Move a thread to another machine. The current machine packs the thread's
+ * working tree (git history, tracked and untracked files, not ignored ones)
+ * and its Claude Code session; the target machine unpacks them; the thread is
+ * repointed at an environment there, and its next turn resumes the same
+ * session on the target. The source machine keeps its copy.
+ */
+export const moveThreadRequestSchema = z
+  .object({
+    /** The machine to move to. */
+    hostId: z.string().min(1),
+    /** Folder on the target machine. Null keeps the thread's current path. */
+    path: z.string().min(1).nullable().default(null),
+    /**
+     * Sync an existing checkout at the target path to the thread's working
+     * tree, keeping its ignored files (such as node_modules). Without it, a
+     * non-empty target folder is refused.
+     */
+    replace: z.boolean().default(false),
+    /** Stop a running turn first. Without it, a busy thread is refused. */
+    stop: z.boolean().default(false),
+  })
+  .strict();
+export type MoveThreadRequest = z.infer<typeof moveThreadRequestSchema>;
+
+export const moveThreadResponseSchema = z
+  .object({
+    ok: z.literal(true),
+    fromHostId: z.string(),
+    toHostId: z.string(),
+    fromPath: z.string(),
+    toPath: z.string(),
+    environmentId: z.string(),
+    sizeBytes: z.number().int().nonnegative(),
+    fileCount: z.number().int().nonnegative(),
+    removedCount: z.number().int().nonnegative(),
+    /** Whether the agent session moved, so the next turn resumes it. */
+    sessionMoved: z.boolean(),
+  })
+  .strict();
+export type MoveThreadResponse = z.infer<typeof moveThreadResponseSchema>;
+
+/**
  * What a retry did, mirroring `sendMessageResponseSchema`: a retry is a
  * dispatch of a turn that already exists, so it is delivered or queued on
  * exactly the same terms as a send. The two retry-specific facts ride along,
