@@ -103,6 +103,7 @@ It lists primary and selected-only models. Use `--selected-model <model-id>` to 
 - `bb machine env list`
 - `bb machine env set`
 - `bb machine env unset`
+- `bb machine evacuate`
 - `bb machine create`
 - `bb machine list`
 - `bb machine show`

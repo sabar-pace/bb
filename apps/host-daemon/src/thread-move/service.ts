@@ -335,7 +335,7 @@ export class ThreadMoveService {
     if (targetEntries.length > 0 && !command.replace) {
       throw new CommandDispatchError(
         THREAD_MOVE_TARGET_NOT_EMPTY,
-        `${targetPath} already has files. Move with replace to sync it to the thread's working tree.`,
+        `${targetPath} already has files.`,
       );
     }
 

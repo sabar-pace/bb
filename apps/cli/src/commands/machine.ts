@@ -1,4 +1,5 @@
 import { registerMachineEnvironmentCommands } from "./machine-environment.js";
+import { registerMachineEvacuateCommand } from "./machine-evacuate.js";
 import {
   enrollMachine,
   type MachineEnrollmentOptions,
@@ -309,6 +310,7 @@ export function registerMachineCommands(
     .description("Inspect execution machines");
 
   registerMachineEnvironmentCommands(machine, getUrl);
+  registerMachineEvacuateCommand(machine, getUrl);
 
   machine
     .command("enroll")

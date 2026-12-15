@@ -141,7 +141,7 @@ function targetRefusal(error: unknown): ApiError | null {
   ) {
     return conflict(
       THREAD_MOVE_TARGET_NOT_EMPTY,
-      `${error.message} Pass replace (bb thread move --replace) to overwrite it; ignored files such as node_modules are kept.`,
+      `${error.message} Pass --replace to sync it to the thread's files; ignored files such as node_modules are kept.`,
     );
   }
   return null;
