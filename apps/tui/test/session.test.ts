@@ -125,12 +125,15 @@ describe("ThreadSession", () => {
       createSession(fake, { providerId: "codex", model: "gpt" }),
     );
     session.startNew();
+    await settle();
+    expect(session.getState().execution.permissionMode).toBe("auto");
     await session.submitPrompt("fix the build");
     expect(fake.threads.spawn).toHaveBeenCalledWith({
       origin: "cli",
       projectId: "proj_1",
       providerId: "codex",
       model: "gpt",
+      permissionMode: "auto",
       input: [{ type: "text", text: "fix the build", mentions: [] }],
       environment: {
         type: "host",
@@ -202,6 +205,28 @@ describe("ThreadSession", () => {
         ],
       },
     ]);
+  });
+
+  it("drops back from plan mode once the plan is approved", async () => {
+    const fake = createFakeSdk();
+    const session = track(createSession(fake));
+    await session.open("thr_1");
+    session.setComposer({ mode: { kind: "plan" } });
+    fake.setTimelineExtras({
+      activePromptMode: {
+        mode: "plan",
+        providerId: "claude-code",
+        prompt: "x",
+      },
+    });
+    await session.refreshNow();
+    expect(session.effectiveMode()).toEqual({ kind: "plan" });
+    fake.setTimelineExtras({});
+    await session.refreshNow();
+    expect(session.effectiveMode()).toEqual({
+      kind: "permission",
+      mode: "accept-edits",
+    });
   });
 
   it("edits the last message with a fresh operation id", async () => {

@@ -62,7 +62,7 @@ export interface TuiSdk {
   };
   readonly projects: Pick<
     BbSdk["projects"],
-    "commands" | "newThreadExecution" | "paths"
+    "commands" | "defaultExecutionOptions" | "newThreadExecution" | "paths"
   >;
   readonly providers: Pick<BbSdk["providers"], "models">;
   readonly environments: Pick<BbSdk["environments"], "get">;
@@ -392,14 +392,22 @@ export class ThreadSession {
         verbose,
       });
       const usage = timeline.contextWindowUsage;
+      const planActive = timeline.activePromptMode?.mode === "plan";
+      const planEnded =
+        this.state.planActive &&
+        !planActive &&
+        this.state.composer.mode?.kind === "plan";
       this.update({
+        ...(planEnded
+          ? { composer: { ...this.state.composer, mode: null } }
+          : {}),
         thread,
         interactions: pending,
         queued,
         todos: timeline.pendingTodos,
         backgroundCommands: timeline.activeBackgroundCommands,
         modelFallback: timeline.modelFallback,
-        planActive: timeline.activePromptMode?.mode === "plan",
+        planActive,
         thinking: extractThinkingStatusLine(timeline.activeThinking?.text),
         lastUserMessage: lastUserMessage(timeline.rows),
         machineName,
@@ -507,18 +515,25 @@ export class ThreadSession {
           permissionMode: options?.permissionMode ?? null,
         };
       } else if (folder.projectId !== null) {
-        const next = await sdk.projects.newThreadExecution({
-          projectId: folder.projectId,
-          hostId: folder.hostId,
-          ...(folder.providerId === null
-            ? {}
-            : { providerId: folder.providerId }),
-          ...(folder.model === null ? {} : { model: folder.model }),
-        });
+        const [next, remembered] = await Promise.all([
+          sdk.projects.newThreadExecution({
+            projectId: folder.projectId,
+            hostId: folder.hostId,
+            ...(folder.providerId === null
+              ? {}
+              : { providerId: folder.providerId }),
+            ...(folder.model === null ? {} : { model: folder.model }),
+          }),
+          sdk.projects
+            .defaultExecutionOptions({ projectId: folder.projectId })
+            .catch(() => null),
+        ]);
+        const sameProvider = remembered?.providerId === next.providerId;
         execution = {
-          ...NO_EXECUTION,
           providerId: next.providerId,
           model: next.model,
+          reasoningLevel: sameProvider ? remembered.reasoningLevel : null,
+          permissionMode: remembered?.permissionMode ?? null,
         };
       }
       if (generation !== this.generation) return;
@@ -639,6 +654,11 @@ export class ThreadSession {
     }
   }
 
+  private spawnPermissionMode(): { permissionMode?: PermissionMode } {
+    const mode = this.effectiveMode();
+    return mode.kind === "permission" ? { permissionMode: mode.mode } : {};
+  }
+
   private sendOverrides(): {
     model?: string;
     reasoningLevel?: ReasoningLevel;
@@ -694,6 +714,7 @@ export class ThreadSession {
           : { providerId: folder.providerId }),
         ...(folder.model === null ? {} : { model: folder.model }),
         ...this.sendOverrides(),
+        ...this.spawnPermissionMode(),
         input,
         environment: {
           type: "host",

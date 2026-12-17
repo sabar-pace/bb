@@ -169,6 +169,13 @@ export function createFakeSdk() {
       ],
       truncated: false,
     })),
+    defaultExecutionOptions: vi.fn(async () => ({
+      providerId: "claude-code",
+      model: "opus",
+      serviceTier: null,
+      reasoningLevel: "medium",
+      permissionMode: "auto",
+    })),
     newThreadExecution: vi.fn(async () => ({
       providerId: "claude-code",
       model: "opus",
