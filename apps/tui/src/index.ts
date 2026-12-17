@@ -111,6 +111,7 @@ export async function runTui(options: RunTuiOptions): Promise<RunTuiResult> {
     stdin,
     alternateScreen: true,
     exitOnCtrlC: false,
+    kittyKeyboard: { mode: "auto" },
   });
   let finalThreadId: string | null = null;
   try {

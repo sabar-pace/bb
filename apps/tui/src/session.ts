@@ -7,6 +7,7 @@ import type { BbRealtimeConnectionState, BbSdk } from "@bb/sdk";
 import type { ThreadResponse } from "@bb/server-contract";
 import { formatThreadTimelineText } from "@bb/thread-view";
 import { threadsInFolder } from "./folder-target.js";
+import { renderMarkdown } from "./markdown.js";
 
 export interface TuiSdk {
   readonly threads: Pick<
@@ -80,7 +81,12 @@ function defaultFormatTimeline(
   rows: Parameters<typeof formatThreadTimelineText>[0],
   color: boolean,
 ): string {
-  return formatThreadTimelineText(rows, { verbose: false, color });
+  return formatThreadTimelineText(rows, {
+    verbose: false,
+    color,
+    renderConversationText: (text, role) =>
+      role === "assistant" ? renderMarkdown(text, { color }) : text,
+  });
 }
 const DEFAULT_REFRESH_GAP_MS = 100;
 const FOLDER_THREAD_PAGE = 100;

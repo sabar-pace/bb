@@ -124,6 +124,18 @@ describe("App", () => {
     );
   });
 
+  it("adds a line on Shift+Enter (kitty protocol) and Option+Enter", async () => {
+    const { fake, type } = await mount();
+    await type("a", "\u001b[13;2u", "b", "\u001b\r", "c");
+    expect(fake.threads.send).not.toHaveBeenCalled();
+    await type("\r");
+    expect(fake.threads.send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input: [{ type: "text", text: "a\nb\nc", mentions: [] }],
+      }),
+    );
+  });
+
   it("answers an approval with a single key", async () => {
     const { fake, stdout, type } = await mount((sdk) =>
       sdk.setInteractions([commandApproval()]),

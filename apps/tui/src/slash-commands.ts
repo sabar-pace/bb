@@ -114,7 +114,7 @@ export function slashCommandHelpLines(): string[] {
       (spec) => `${spec.usage.padEnd(width)}  ${spec.description}`,
     ),
     "",
-    "Enter sends · \\ then Enter or Ctrl+J adds a line · Esc stops the turn",
+    "Enter sends · Shift+Enter, \\ then Enter or Ctrl+J adds a line · Esc stops the turn",
     "PgUp/PgDn scroll · ↑/↓ earlier prompts · Ctrl+C clears, twice exits",
   ];
 }

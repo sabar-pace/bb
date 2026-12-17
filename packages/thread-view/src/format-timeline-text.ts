@@ -30,14 +30,21 @@ import type {
 
 export type ThreadTimelineTextFormat = "json" | "minimal" | "verbose";
 
+export type ConversationTextRenderer = (
+  text: string,
+  role: "user" | "assistant",
+) => string;
+
 interface ThreadTimelineTextOptions {
   verbose?: boolean;
   color?: boolean;
+  renderConversationText?: ConversationTextRenderer;
 }
 
 interface TimelineTextFormatContext {
   verbose: boolean;
   color: boolean;
+  renderConversationText: ConversationTextRenderer | null;
   depth: number;
   activeLatestBundleId: string | null;
 }
@@ -399,7 +406,9 @@ function formatRow(
     case "conversation":
       return [
         rowHeader(row.role === "user" ? "User" : "Assistant", context),
-        row.text,
+        context.renderConversationText === null
+          ? row.text
+          : context.renderConversationText(row.text, row.role),
         formatConversationRequestLabel(row),
       ]
         .filter((line): line is string => line !== null)
@@ -461,6 +470,7 @@ export function formatThreadTimelineText(
   return formatRows(viewRows, {
     verbose: options?.verbose ?? false,
     color: options?.color ?? false,
+    renderConversationText: options?.renderConversationText ?? null,
     depth: 0,
     activeLatestBundleId: findActiveLatestBundleId(viewRows),
   });

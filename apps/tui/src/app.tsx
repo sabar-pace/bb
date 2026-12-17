@@ -380,7 +380,7 @@ export function App({ session }: AppProps): React.JSX.Element {
     }
 
     if (key.return) {
-      if (key.meta) {
+      if (key.meta || key.shift) {
         edit({ type: "insert", text: "\n" });
         return;
       }
