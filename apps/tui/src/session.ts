@@ -283,7 +283,18 @@ export class ThreadSession {
 
   startNew(): void {
     this.switchTo(null);
+    if (this.options.folder.projectId === null) {
+      this.update({ notice: this.noProjectNotice() });
+    }
     void this.loadComposerContext();
+  }
+
+  private noProjectNotice(): SessionNotice {
+    const { folder } = this.options.folder;
+    return {
+      kind: "error",
+      text: `${folder} is in no bb project on this machine, so a new thread cannot start here. Add it with \`bb project create --root ${folder} --name <name>\` (or \`bb project source add\` for an existing project) and restart bb tui, or open a thread with /open <id>.`,
+    };
   }
 
   private switchTo(threadId: string | null): void {
@@ -671,12 +682,7 @@ export class ThreadSession {
     }
     const projectId = folder.projectId;
     if (projectId === null) {
-      this.update({
-        notice: {
-          kind: "error",
-          text: `${folder.folder} is in no bb project on this machine. Add it with \`bb project create\` or \`bb project source add\`, or open a thread with /open <id>.`,
-        },
-      });
+      this.update({ notice: this.noProjectNotice() });
       return;
     }
     const created = await this.act("Starting thread…", () =>

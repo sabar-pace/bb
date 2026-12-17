@@ -145,6 +145,9 @@ describe("ThreadSession", () => {
     const fake = createFakeSdk();
     const session = track(createSession(fake, { projectId: null }));
     session.startNew();
+    expect(session.getState().notice?.text).toContain(
+      "bb project create --root /dev/project",
+    );
     await session.submitPrompt("hello");
     expect(fake.threads.spawn).not.toHaveBeenCalled();
     expect(session.getState().notice?.kind).toBe("error");

@@ -1018,7 +1018,9 @@ export function App({ session }: AppProps): React.JSX.Element {
           ],
           width - 4,
         ) + 2) +
-    (state.notice !== null || state.busy !== null ? 1 : 0) +
+    (state.notice !== null || state.busy !== null
+      ? countRows([state.busy ?? state.notice?.text ?? ""], width)
+      : 0) +
     (editing !== null ? 1 : 0) +
     inputRows +
     2 +
@@ -1091,7 +1093,6 @@ export function App({ session }: AppProps): React.JSX.Element {
           <Text
             color={state.notice?.kind === "error" ? "red" : undefined}
             dimColor={state.notice === null}
-            wrap="truncate"
           >
             {state.busy ?? state.notice?.text}
           </Text>
