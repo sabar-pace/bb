@@ -239,8 +239,12 @@ Terminal UI (for people at a terminal; agents use tell and log instead):
   bb tui <thread-id>        Open any thread
     --provider <id>, --model <model>  Execution choices for a new thread
 
-  It shows the live transcript, takes prompts (they steer a running turn),
-  answers approvals with a key and questions by number, and has /new,
-  /threads, /open <id>, /stop, /compact, /move <machine> [path] and /exit.
-  Esc stops the running turn. It needs an interactive terminal and has no
+  It prints finished turns into the terminal's own scrollback and keeps only
+  the running turn and the prompt live. Prompts steer a running turn;
+  approvals take a key and questions a number. Typing / or @ suggests
+  commands and workspace files. Commands: /new, /threads, /open <id>,
+  /model, /stop, /retry, /compact, /clear, /queue, /tasks, /cancel-plan,
+  /move <machine> [path] and /exit. Shift+Tab cycles the permission mode and
+  plan mode, Esc stops the running turn, Esc Esc edits your last message and
+  Ctrl+O shows tool details. It needs an interactive terminal and has no
   --json output.

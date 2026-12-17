@@ -35,16 +35,20 @@ export type ConversationTextRenderer = (
   role: "user" | "assistant",
 ) => string;
 
+export type ThreadTimelineTextLayout = "rules" | "bullets";
+
 interface ThreadTimelineTextOptions {
   verbose?: boolean;
   color?: boolean;
   renderConversationText?: ConversationTextRenderer;
+  layout?: ThreadTimelineTextLayout;
 }
 
 interface TimelineTextFormatContext {
   verbose: boolean;
   color: boolean;
   renderConversationText: ConversationTextRenderer | null;
+  layout: ThreadTimelineTextLayout;
   depth: number;
   activeLatestBundleId: string | null;
 }
@@ -100,6 +104,9 @@ function separator(label: string, color: boolean): string {
 }
 
 function rowHeader(label: string, context: TimelineTextFormatContext): string {
+  if (context.layout === "bullets") {
+    return `${dim("⏺", context.color)} ${dim(label, context.color)}`;
+  }
   if (context.depth === 0) {
     return separator(label, context.color);
   }
@@ -398,12 +405,44 @@ function formatConversationRequestLabel(
   return "steer";
 }
 
+function formatBulletConversation(
+  row: TimelineConversationViewRow,
+  context: TimelineTextFormatContext,
+): string {
+  const text =
+    context.renderConversationText === null
+      ? row.text
+      : context.renderConversationText(row.text, row.role);
+  const request = formatConversationRequestLabel(row);
+  const body =
+    row.role === "user"
+      ? indentFirst(text, `${dim(">", context.color)} `, "  ")
+      : indentFirst(text, "⏺ ", "  ");
+  return request === null ? body : `${body}\n  ${dim(request, context.color)}`;
+}
+
+function indentFirst(text: string, first: string, rest: string): string {
+  return text
+    .split("\n")
+    .map((line, index) =>
+      index === 0
+        ? `${first}${line}`
+        : line.length === 0
+          ? ""
+          : `${rest}${line}`,
+    )
+    .join("\n");
+}
+
 function formatRow(
   row: ThreadTimelineViewRow,
   context: TimelineTextFormatContext,
 ): string {
   switch (row.kind) {
     case "conversation":
+      if (context.layout === "bullets") {
+        return formatBulletConversation(row, context);
+      }
       return [
         rowHeader(row.role === "user" ? "User" : "Assistant", context),
         context.renderConversationText === null
@@ -471,6 +510,7 @@ export function formatThreadTimelineText(
     verbose: options?.verbose ?? false,
     color: options?.color ?? false,
     renderConversationText: options?.renderConversationText ?? null,
+    layout: options?.layout ?? "rules",
     depth: 0,
     activeLatestBundleId: findActiveLatestBundleId(viewRows),
   });

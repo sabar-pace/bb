@@ -108,8 +108,8 @@ describe("App", () => {
         input: [{ type: "text", text: "hi", mentions: [] }],
       }),
     );
-    expect(stdout.lastFrame()).toContain("› ");
-    expect(stdout.lastFrame()).not.toContain("› hi");
+    expect(stdout.lastFrame()).toContain("Reply…");
+    expect(stdout.lastFrame()).not.toContain("> hi");
   });
 
   it("adds a line instead of sending after a trailing backslash", async () => {
@@ -166,6 +166,111 @@ describe("App", () => {
     await new Promise((resolve) => setTimeout(resolve, 100));
     await tick();
     expect(fake.threads.stop).toHaveBeenCalledWith({ threadId: "thr_1" });
+  });
+
+  it("shows the working line while a turn runs", async () => {
+    const { stdout } = await mount((sdk) => sdk.setThreadStatus("active"));
+    expect(stdout.lastFrame()).toContain("Working…");
+    expect(stdout.lastFrame()).toContain("esc to interrupt");
+  });
+
+  it("suggests commands as you type / and runs one with Enter", async () => {
+    const { stdout, type } = await mount();
+    await type("/");
+    expect(stdout.lastFrame()).toContain("/help");
+    await type("r", "e");
+    expect(stdout.lastFrame()).toContain("/review");
+    await type("\u007f", "\u007f");
+    await type("m", "o", "d");
+    expect(stdout.lastFrame()).toContain("/model");
+    await type("\r");
+    expect(stdout.lastFrame()).toContain("Model for your next message");
+    expect(stdout.lastFrame()).toContain("Opus");
+    await type("\r");
+    expect(stdout.lastFrame()).toContain("Reasoning effort for Opus");
+    await type("\u001b[A", "\r");
+    expect(stdout.lastFrame()).toContain(
+      "Your next message uses Opus with low effort.",
+    );
+    expect(stdout.lastFrame()).toContain("opus low");
+  });
+
+  it("submits an agent command picked from the list", async () => {
+    const { fake, type } = await mount();
+    await type("/", "r", "e", "v", "\r");
+    expect(fake.threads.send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input: [
+          {
+            type: "text",
+            text: "/review",
+            mentions: [
+              expect.objectContaining({
+                resource: expect.objectContaining({
+                  kind: "command",
+                  name: "review",
+                }),
+              }),
+            ],
+          },
+        ],
+      }),
+    );
+  });
+
+  it("completes @ paths and sends them as mentions", async () => {
+    const { fake, stdout, type } = await mount();
+    await type("@", "s", "r", "c");
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    await tick();
+    expect(stdout.lastFrame()).toContain("@src/index.ts");
+    await type("\t", "\r");
+    expect(fake.threads.send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input: [
+          {
+            type: "text",
+            text: "@src/index.ts ",
+            mentions: [
+              expect.objectContaining({
+                start: 0,
+                end: 13,
+                resource: expect.objectContaining({
+                  kind: "path",
+                  path: "src/index.ts",
+                }),
+              }),
+            ],
+          },
+        ],
+      }),
+    );
+  });
+
+  it("cycles the mode with Shift+Tab", async () => {
+    const { stdout, type } = await mount();
+    expect(stdout.lastFrame()).toContain("⏵ accept edits");
+    await type("\u001b[Z");
+    expect(stdout.lastFrame()).toContain("⏵⏵ auto");
+    await type("\u001b[Z", "\u001b[Z");
+    expect(stdout.lastFrame()).toContain("⏸ plan mode");
+  });
+
+  it("edits the last message after Esc Esc", async () => {
+    const { fake, stdout, type } = await mount();
+    await type("\u001b");
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    await type("\u001b");
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    await tick();
+    expect(stdout.lastFrame()).toContain("Editing your last message");
+    expect(stdout.lastFrame()).toContain("message 0");
+    await type("!", "\r");
+    expect(fake.threads.editMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input: [{ type: "text", text: "message 0!", mentions: [] }],
+      }),
+    );
   });
 
   it("asks before exiting on the first Ctrl+C", async () => {

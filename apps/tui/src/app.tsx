@@ -1,8 +1,23 @@
-import type { ThreadListEntry } from "@bb/domain";
+import type { AvailableModel, ThreadListEntry } from "@bb/domain";
 import { isUserQuestionPendingInteraction } from "@bb/domain";
-import { Box, Text, useApp, useInput, usePaste, useWindowSize } from "ink";
+import {
+  Box,
+  Static,
+  Text,
+  useAnimation,
+  useApp,
+  useInput,
+  usePaste,
+  useWindowSize,
+} from "ink";
 import stringWidth from "string-width";
-import { useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  composerModeLabel,
+  nextComposerMode,
+  type AcceptedPath,
+  type ComposerMode,
+} from "./composer.js";
 import {
   EMPTY_EDITOR,
   EMPTY_HISTORY,
@@ -25,61 +40,186 @@ import {
   type QuestionStep,
 } from "./interaction-prompt.js";
 import {
+  errorMessage,
+  isRunning,
+  type SessionState,
+  type ThreadSession,
+} from "./session.js";
+import {
   parseSlashCommand,
   slashCommandHelpLines,
   unescapePrompt,
   type SlashCommand,
 } from "./slash-commands.js";
 import {
-  errorMessage,
-  type SessionState,
-  type ThreadSession,
-} from "./session.js";
-import { sliceViewport, wrapToRows } from "./viewport.js";
+  hintLines,
+  queuedText,
+  spinnerGlyph,
+  statusLine,
+  todoLines,
+  workingLine,
+} from "./status.js";
+import {
+  applyCompletion,
+  commandOptions,
+  filterCommands,
+  typeaheadContext,
+  type CommandOption,
+} from "./typeahead.js";
+import { wrapToRows } from "./viewport.js";
 
-type Panel =
+export { statusLine } from "./status.js";
+
+type Picker =
   | { readonly kind: "help" }
-  | { readonly kind: "threads"; readonly threads: readonly ThreadListEntry[] };
+  | {
+      readonly kind: "threads";
+      readonly threads: readonly ThreadListEntry[];
+      readonly index: number;
+    }
+  | { readonly kind: "model"; readonly index: number }
+  | {
+      readonly kind: "effort";
+      readonly model: AvailableModel;
+      readonly index: number;
+    }
+  | { readonly kind: "queue"; readonly index: number }
+  | { readonly kind: "tasks"; readonly index: number };
+
+interface PickerRow {
+  readonly label: string;
+  readonly detail: string;
+  readonly current: boolean;
+}
+
+interface PickerView {
+  readonly title: string;
+  readonly rows: readonly PickerRow[];
+  readonly lines: readonly string[];
+  readonly hint: string;
+}
+
+interface PathOption {
+  readonly path: string;
+  readonly entryKind: "file" | "directory";
+}
+
+type MenuItem =
+  | { readonly kind: "command"; readonly option: CommandOption }
+  | { readonly kind: "path"; readonly option: PathOption };
 
 const EXIT_CONFIRM_MS = 1500;
+const DOUBLE_ESC_MS = 600;
 const MAX_INPUT_ROWS = 8;
-const THREAD_PICKER_SIZE = 9;
+const MENU_SIZE = 8;
+const PICKER_SIZE = 9;
+const PATH_SEARCH_DELAY_MS = 120;
 
-function isRunning(state: SessionState): boolean {
-  const status = state.thread?.status;
-  return status === "active" || status === "starting";
-}
-
-function formatTokens(count: number): string {
-  return count >= 1000 ? `${Math.round(count / 1000)}k` : String(count);
-}
-
-export function statusLine(state: SessionState, folder: string): string {
-  const parts: string[] = [];
-  parts.push(state.thread?.status ?? (state.threadId === null ? "new" : "…"));
-  const title = state.thread?.title ?? state.thread?.titleFallback;
-  if (title) parts.push(title);
-  const provider = state.thread?.providerId;
-  if (provider || state.model) {
-    parts.push([provider, state.model].filter(Boolean).join(" "));
+function modeColor(mode: ComposerMode): string {
+  if (mode.kind === "plan") return "cyan";
+  switch (mode.mode) {
+    case "accept-edits":
+      return "magenta";
+    case "auto":
+      return "yellow";
+    case "full":
+      return "red";
   }
-  parts.push(state.machineName ?? folder);
-  if (state.contextUsage !== null) {
-    parts.push(
-      `${formatTokens(state.contextUsage.used)}/${formatTokens(state.contextUsage.window)} ctx`,
-    );
-  }
-  if (state.threadId !== null) parts.push(state.threadId);
-  if (state.connection !== "connected") parts.push(state.connection);
-  return parts.join(" · ");
 }
 
-function threadPickerLines(threads: readonly ThreadListEntry[]): string[] {
-  if (threads.length === 0) return ["No threads run in this folder yet."];
-  return threads.slice(0, THREAD_PICKER_SIZE).map((thread, index) => {
-    const title = thread.title ?? thread.titleFallback ?? "(untitled)";
-    return `${index + 1}  ${title}  · ${thread.status} · ${thread.id}`;
-  });
+function pickerView(picker: Picker, state: SessionState): PickerView {
+  switch (picker.kind) {
+    case "help":
+      return {
+        title: "Commands and keys",
+        rows: [],
+        lines: slashCommandHelpLines(),
+        hint: "any key closes",
+      };
+    case "threads":
+      return {
+        title: "Threads in this folder",
+        rows: picker.threads.slice(0, PICKER_SIZE).map((thread) => ({
+          label: thread.title ?? thread.titleFallback ?? "(untitled)",
+          detail: `${thread.status} · ${thread.id}`,
+          current: thread.id === state.threadId,
+        })),
+        lines:
+          picker.threads.length === 0
+            ? ["No threads run in this folder yet."]
+            : [],
+        hint: "↑/↓ or a number · Enter opens · Esc closes",
+      };
+    case "model": {
+      const current = state.composer.model ?? state.execution.model;
+      return {
+        title: "Model for your next message",
+        rows: state.models.map((model) => ({
+          label: model.displayName,
+          detail: model.description.startsWith(`${model.displayName} · `)
+            ? model.description.slice(model.displayName.length + 3)
+            : model.description,
+          current: model.model === current,
+        })),
+        lines:
+          state.models.length === 0
+            ? ["No models are listed for this provider."]
+            : [],
+        hint: "↑/↓ · Enter picks · Esc closes",
+      };
+    }
+    case "effort": {
+      const current =
+        state.composer.reasoningLevel ??
+        state.execution.reasoningLevel ??
+        picker.model.defaultReasoningEffort;
+      return {
+        title: `Reasoning effort for ${picker.model.displayName}`,
+        rows: picker.model.supportedReasoningEfforts.map((effort) => ({
+          label: effort.label ?? effort.reasoningEffort,
+          detail: effort.description,
+          current: effort.reasoningEffort === current,
+        })),
+        lines: [],
+        hint: "↑/↓ · Enter picks · Esc closes",
+      };
+    }
+    case "queue":
+      return {
+        title: "Queued messages",
+        rows: state.queued.map((message) => ({
+          label: queuedText(message),
+          detail: "",
+          current: false,
+        })),
+        lines: state.queued.length === 0 ? ["Nothing is queued."] : [],
+        hint: "Enter sends now · d deletes · Esc closes",
+      };
+    case "tasks":
+      return {
+        title: "Background commands",
+        rows: state.backgroundCommands.map((task) => ({
+          label: task.description,
+          detail: task.stoppable
+            ? (task.taskStatus ?? "running")
+            : `${task.taskStatus ?? "running"} · cannot stop`,
+          current: false,
+        })),
+        lines:
+          state.backgroundCommands.length === 0
+            ? ["No background commands are running."]
+            : [],
+        hint: "Enter stops · Esc closes",
+      };
+  }
+}
+
+function pickerIndex(picker: Picker): number {
+  return picker.kind === "help" ? 0 : picker.index;
+}
+
+function withIndex(picker: Picker, index: number): Picker {
+  return picker.kind === "help" ? picker : { ...picker, index };
 }
 
 function interactionLines(view: InteractionView): {
@@ -157,7 +297,6 @@ function EditorView(props: {
   if (text === "") {
     return (
       <Text>
-        <Text color="cyan">› </Text>
         <Text inverse> </Text>
         <Text dimColor>{props.placeholder}</Text>
       </Text>
@@ -167,20 +306,90 @@ function EditorView(props: {
   const at = text[cursor];
   const after = text.slice(cursor + 1);
   return (
-    <Box flexDirection="row">
-      <Text color="cyan">› </Text>
-      <Text>
-        {before}
-        {at === undefined || at === "\n" ? (
-          <>
-            <Text inverse> </Text>
-            {at === "\n" ? "\n" : ""}
-          </>
-        ) : (
-          <Text inverse>{at}</Text>
-        )}
-        {after}
+    <Text>
+      {before}
+      {at === undefined || at === "\n" ? (
+        <>
+          <Text inverse> </Text>
+          {at === "\n" ? "\n" : ""}
+        </>
+      ) : (
+        <Text inverse>{at}</Text>
+      )}
+      {after}
+    </Text>
+  );
+}
+
+function useClock(intervalMs: number, active: boolean): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active) return;
+    const timer = setInterval(() => setNow(Date.now()), intervalMs);
+    return () => clearInterval(timer);
+  }, [active, intervalMs]);
+  return now;
+}
+
+function WorkingLine(props: { state: SessionState }): React.JSX.Element | null {
+  const running = isRunning(props.state.thread);
+  const { frame } = useAnimation({ interval: 120, isActive: running });
+  const now = useClock(1000, running);
+  const line = workingLine(
+    props.state,
+    Math.max(now, props.state.liveStartedAt ?? 0),
+  );
+  if (line === null) return null;
+  return (
+    <Box flexDirection="column">
+      <Text wrap="truncate">
+        <Text color="magenta">{spinnerGlyph(frame)} </Text>
+        <Text color="magenta">{line}</Text>
       </Text>
+      {props.state.thinking ? (
+        <Text dimColor italic wrap="truncate">
+          {"  ∴ "}
+          {props.state.thinking}
+        </Text>
+      ) : null}
+    </Box>
+  );
+}
+
+function Panel(props: {
+  title: string;
+  rows: readonly PickerRow[];
+  lines: readonly string[];
+  hint: string;
+  index: number | null;
+  color: string;
+}): React.JSX.Element {
+  return (
+    <Box
+      flexDirection="column"
+      borderStyle="round"
+      borderColor={props.color}
+      paddingX={1}
+    >
+      <Text bold>{props.title}</Text>
+      {props.lines.map((line, index) => (
+        <Text key={`line-${index}`}>{line}</Text>
+      ))}
+      {props.rows.map((row, index) => {
+        const selected = props.index === index;
+        return (
+          <Text key={`row-${index}`} wrap="truncate">
+            <Text color={selected ? "cyan" : undefined}>
+              {selected ? "❯ " : "  "}
+              {index < PICKER_SIZE ? `${index + 1}. ` : "   "}
+              {row.label}
+              {row.current ? " ✔" : ""}
+            </Text>
+            {row.detail ? <Text dimColor>{`  ${row.detail}`}</Text> : null}
+          </Text>
+        );
+      })}
+      {props.hint ? <Text dimColor>{props.hint}</Text> : null}
     </Box>
   );
 }
@@ -195,46 +404,123 @@ export function App({ session }: AppProps): React.JSX.Element {
   const { columns, rows } = useWindowSize();
   const [editor, setEditor] = useState<EditorState>(EMPTY_EDITOR);
   const [history, setHistory] = useState(EMPTY_HISTORY);
-  const [scroll, setScroll] = useState(0);
-  const [panel, setPanel] = useState<Panel | null>(null);
+  const [picker, setPicker] = useState<Picker | null>(null);
   const [draft, setDraft] = useState<QuestionDraft | null>(null);
+  const [menuIndex, setMenuIndex] = useState(0);
+  const [dismissedAt, setDismissedAt] = useState<string | null>(null);
+  const [pathResults, setPathResults] = useState<{
+    query: string;
+    items: readonly PathOption[];
+  } | null>(null);
+  const [acceptedPaths, setAcceptedPaths] = useState<readonly AcceptedPath[]>(
+    [],
+  );
+  const [editing, setEditing] = useState<{
+    readonly previous: EditorState;
+  } | null>(null);
   const lastCtrlC = useRef(0);
+  const lastEsc = useRef(0);
+  const now = useClock(5000, true);
 
+  const running = isRunning(state.thread);
+  const mode = session.effectiveMode();
   const interaction = state.interactions[0];
   const interactionView =
-    panel === null && interaction !== undefined
+    picker === null && interaction !== undefined
       ? describeInteraction(interaction, draft)
       : null;
 
+  const context =
+    picker === null && interactionView === null && dismissedAt !== editor.text
+      ? typeaheadContext(editor)
+      : null;
+  const pathQuery = context?.kind === "path" ? context.query : null;
+
+  useEffect(() => {
+    if (pathQuery === null) return;
+    const timer = setTimeout(() => {
+      session
+        .searchPaths(pathQuery)
+        .then((items) => setPathResults({ query: pathQuery, items }))
+        .catch(() => setPathResults({ query: pathQuery, items: [] }));
+    }, PATH_SEARCH_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [pathQuery, session]);
+
+  const menu: MenuItem[] =
+    context?.kind === "command"
+      ? filterCommands(
+          commandOptions(state.serverCommands),
+          context.query,
+          MENU_SIZE,
+        ).map((option) => ({
+          kind: "command",
+          option,
+        }))
+      : context?.kind === "path" && pathResults?.query === context.query
+        ? pathResults.items.map((option) => ({ kind: "path", option }))
+        : [];
+  const menuSelected = Math.min(menuIndex, Math.max(menu.length - 1, 0));
+
+  const changeEditor = (next: (current: EditorState) => EditorState): void => {
+    setMenuIndex(0);
+    setEditor(next);
+  };
   const edit = (action: EditorAction): void =>
-    setEditor((current) => applyEditorAction(current, action));
+    changeEditor((current) => applyEditorAction(current, action));
+
+  const notifyError = (error: unknown): void =>
+    session.setNotice({ kind: "error", text: errorMessage(error) });
+
+  const openModelPicker = (): void => {
+    const current = state.composer.model ?? state.execution.model;
+    const index = Math.max(
+      state.models.findIndex((model) => model.model === current),
+      0,
+    );
+    setPicker({ kind: "model", index });
+  };
 
   const runCommand = (command: SlashCommand): void => {
     switch (command.name) {
       case "help":
-        setPanel({ kind: "help" });
+        setPicker({ kind: "help" });
         return;
       case "new":
         session.startNew();
-        setScroll(0);
         return;
       case "threads":
         session
           .folderThreads()
-          .then((threads) => setPanel({ kind: "threads", threads }))
-          .catch((error: unknown) =>
-            session.setNotice({ kind: "error", text: errorMessage(error) }),
-          );
+          .then((threads) => setPicker({ kind: "threads", threads, index: 0 }))
+          .catch(notifyError);
         return;
       case "open":
-        setScroll(0);
         void session.open(command.threadId);
+        return;
+      case "model":
+        openModelPicker();
         return;
       case "stop":
         void session.stop();
         return;
+      case "retry":
+        void session.retry();
+        return;
       case "compact":
         void session.compact();
+        return;
+      case "clear":
+        void session.clearContext();
+        return;
+      case "queue":
+        setPicker({ kind: "queue", index: 0 });
+        return;
+      case "tasks":
+        setPicker({ kind: "tasks", index: 0 });
+        return;
+      case "cancel-plan":
+        void session.cancelPlan();
         return;
       case "move":
         void session.move(command.machine, command.path);
@@ -260,6 +546,35 @@ export function App({ session }: AppProps): React.JSX.Element {
     void session.resolveInteraction(interaction.id, step.resolution);
   };
 
+  const sendText = (text: string): void => {
+    setHistory((current) => recordPrompt(current, text));
+    setEditor(EMPTY_EDITOR);
+    setMenuIndex(0);
+    const paths = acceptedPaths;
+    setAcceptedPaths([]);
+    if (editing !== null) {
+      setEditing(null);
+      void session.editLastMessage(text);
+      return;
+    }
+    const parsed = parseSlashCommand(
+      text,
+      new Set(state.serverCommands.map((command) => command.name)),
+    );
+    if (parsed.kind === "error") {
+      session.setNotice({ kind: "error", text: parsed.message });
+      return;
+    }
+    if (parsed.kind === "command") {
+      runCommand(parsed.command);
+      return;
+    }
+    void session.submitPrompt(
+      parsed.kind === "agent-command" ? text : unescapePrompt(text),
+      paths,
+    );
+  };
+
   const submit = (): void => {
     const text = editor.text;
     if (interactionView?.kind === "question") {
@@ -278,27 +593,162 @@ export function App({ session }: AppProps): React.JSX.Element {
       return;
     }
     if (text.trim() === "") return;
-    setHistory((current) => recordPrompt(current, text));
-    setEditor(EMPTY_EDITOR);
-    const parsed = parseSlashCommand(text);
-    if (parsed.kind === "error") {
-      session.setNotice({ kind: "error", text: parsed.message });
+    sendText(text);
+  };
+
+  const acceptMenuItem = (item: MenuItem, run: boolean): void => {
+    if (context === null) return;
+    if (item.kind === "path") {
+      changeEditor((current) =>
+        applyCompletion(current, context, `@${item.option.path}`),
+      );
+      setAcceptedPaths((current) => [...current, item.option]);
       return;
     }
-    if (parsed.kind === "command") {
-      runCommand(parsed.command);
+    const { option } = item;
+    if (run && option.runOnSelect) {
+      sendText(`/${option.name}`);
       return;
     }
-    setScroll(0);
-    void session.submitPrompt(unescapePrompt(text));
+    changeEditor((current) =>
+      applyCompletion(current, context, `/${option.name}`),
+    );
+  };
+
+  const choosePickerRow = (current: Picker, index: number): void => {
+    switch (current.kind) {
+      case "help":
+        setPicker(null);
+        return;
+      case "threads": {
+        const thread = current.threads[index];
+        if (thread === undefined) return;
+        setPicker(null);
+        void session.open(thread.id);
+        return;
+      }
+      case "model": {
+        const model = state.models[index];
+        if (model === undefined) return;
+        if (model.supportedReasoningEfforts.length > 1) {
+          const effort =
+            state.composer.reasoningLevel ??
+            state.execution.reasoningLevel ??
+            model.defaultReasoningEffort;
+          setPicker({
+            kind: "effort",
+            model,
+            index: Math.max(
+              model.supportedReasoningEfforts.findIndex(
+                (option) => option.reasoningEffort === effort,
+              ),
+              0,
+            ),
+          });
+          return;
+        }
+        setPicker(null);
+        session.setComposer({ model: model.model, reasoningLevel: null });
+        session.setNotice({
+          kind: "info",
+          text: `Your next message uses ${model.displayName}.`,
+        });
+        return;
+      }
+      case "effort": {
+        const effort = current.model.supportedReasoningEfforts[index];
+        if (effort === undefined) return;
+        setPicker(null);
+        session.setComposer({
+          model: current.model.model,
+          reasoningLevel: effort.reasoningEffort,
+        });
+        session.setNotice({
+          kind: "info",
+          text: `Your next message uses ${current.model.displayName} with ${effort.label ?? effort.reasoningEffort} effort.`,
+        });
+        return;
+      }
+      case "queue": {
+        const message = state.queued[index];
+        if (message !== undefined) void session.sendQueuedNow(message.id);
+        return;
+      }
+      case "tasks": {
+        const task = state.backgroundCommands[index];
+        if (task === undefined) return;
+        if (!task.stoppable) {
+          session.setNotice({
+            kind: "error",
+            text: "That command cannot be stopped from here.",
+          });
+          return;
+        }
+        void session.stopBackgroundCommand(task.itemId);
+        return;
+      }
+    }
+  };
+
+  const startEditingLast = (): void => {
+    if (
+      state.lastUserMessage === null ||
+      state.thread?.canEditMessages !== true
+    ) {
+      session.setNotice({
+        kind: "info",
+        text: "There is no message to edit here.",
+      });
+      return;
+    }
+    setEditing({ previous: editor });
+    setEditor({
+      text: state.lastUserMessage,
+      cursor: state.lastUserMessage.length,
+    });
+    setAcceptedPaths([]);
+  };
+
+  const handleEscape = (): void => {
+    const now = Date.now();
+    const double = now - lastEsc.current < DOUBLE_ESC_MS;
+    lastEsc.current = now;
+    if (menu.length > 0) {
+      setDismissedAt(editor.text);
+      return;
+    }
+    if (picker !== null) {
+      setPicker(null);
+      return;
+    }
+    if (editing !== null) {
+      setEditor(editing.previous);
+      setEditing(null);
+      return;
+    }
+    if (running) {
+      void session.stop();
+      return;
+    }
+    if (!double) {
+      if (state.notice !== null) session.setNotice(null);
+      return;
+    }
+    lastEsc.current = 0;
+    if (editor.text !== "") {
+      changeEditor(() => EMPTY_EDITOR);
+      return;
+    }
+    startEditingLast();
   };
 
   usePaste((text) => edit({ type: "insert", text }));
 
   useInput((input, key) => {
     if (key.ctrl && input === "c") {
-      if (editor.text !== "") {
-        setEditor(EMPTY_EDITOR);
+      if (editor.text !== "" || editing !== null) {
+        setEditing(null);
+        changeEditor(() => EMPTY_EDITOR);
         return;
       }
       const now = Date.now();
@@ -315,33 +765,70 @@ export function App({ session }: AppProps): React.JSX.Element {
       return;
     }
     if (key.escape) {
-      if (panel !== null) setPanel(null);
-      else if (isRunning(state)) void session.stop();
-      else session.setNotice(null);
+      handleEscape();
       return;
     }
-    if (key.pageUp || key.pageDown) {
-      const page = Math.max(rows - 6, 1);
-      setScroll((current) =>
-        Math.max(current + (key.pageUp ? page : -page), 0),
-      );
+    if (key.tab && key.shift) {
+      session.setComposer({
+        mode: nextComposerMode(mode, state.permissionCeiling),
+      });
+      return;
+    }
+    if (key.ctrl && input === "o") {
+      session.setVerbose(!state.verbose);
       return;
     }
 
+    if (picker !== null) {
+      if (picker.kind === "help") {
+        setPicker(null);
+        return;
+      }
+      const view = pickerView(picker, state);
+      const count = view.rows.length;
+      const index = Math.min(pickerIndex(picker), Math.max(count - 1, 0));
+      if (key.upArrow || key.downArrow) {
+        if (count > 0)
+          setPicker(
+            withIndex(picker, (index + (key.upArrow ? -1 : 1) + count) % count),
+          );
+        return;
+      }
+      if (key.return) {
+        choosePickerRow(picker, index);
+        return;
+      }
+      if (/^[1-9]$/.test(input)) {
+        choosePickerRow(picker, Number(input) - 1);
+        return;
+      }
+      if (picker.kind === "queue" && input === "d") {
+        const message = state.queued[index];
+        if (message !== undefined) void session.deleteQueued(message.id);
+        return;
+      }
+      return;
+    }
+
+    if (menu.length > 0) {
+      if (key.upArrow || key.downArrow) {
+        setMenuIndex(
+          (menuSelected + (key.upArrow ? -1 : 1) + menu.length) % menu.length,
+        );
+        return;
+      }
+      const item = menu[menuSelected];
+      if (item !== undefined && key.tab) {
+        acceptMenuItem(item, false);
+        return;
+      }
+      if (item !== undefined && key.return && !key.shift && !key.meta) {
+        acceptMenuItem(item, true);
+        return;
+      }
+    }
+
     if (editor.text === "" && !key.ctrl && !key.meta) {
-      if (panel?.kind === "threads" && /^[1-9]$/.test(input)) {
-        const chosen = panel.threads[Number(input) - 1];
-        if (chosen !== undefined) {
-          setPanel(null);
-          setScroll(0);
-          void session.open(chosen.id);
-        }
-        return;
-      }
-      if (panel !== null && input !== "") {
-        setPanel(null);
-        return;
-      }
       if (interactionView?.kind === "approval") {
         const resolution = resolveApprovalKey(
           interactionView.interaction,
@@ -385,7 +872,7 @@ export function App({ session }: AppProps): React.JSX.Element {
         return;
       }
       if (editor.text.slice(0, editor.cursor).endsWith("\\")) {
-        setEditor((current) =>
+        changeEditor((current) =>
           applyEditorAction(applyEditorAction(current, { type: "backspace" }), {
             type: "insert",
             text: "\n",
@@ -397,11 +884,10 @@ export function App({ session }: AppProps): React.JSX.Element {
       return;
     }
     if (input === "\n") return edit({ type: "insert", text: "\n" });
-    if (key.backspace) {
+    if (key.backspace)
       return edit(
         key.meta ? { type: "deleteWordLeft" } : { type: "backspace" },
       );
-    }
     if (key.delete) return edit({ type: "delete" });
     if (key.leftArrow) return edit({ type: key.meta ? "wordLeft" : "left" });
     if (key.rightArrow) return edit({ type: key.meta ? "wordRight" : "right" });
@@ -415,6 +901,7 @@ export function App({ session }: AppProps): React.JSX.Element {
         setEditor((current) => moveCursorVertically(current, direction));
         return;
       }
+      if (editing !== null) return;
       const step = stepHistory(history, editor.text, direction);
       if (step !== null) {
         setHistory(step.history);
@@ -434,8 +921,6 @@ export function App({ session }: AppProps): React.JSX.Element {
           return edit({ type: "deleteToLineEnd" });
         case "w":
           return edit({ type: "deleteWordLeft" });
-        case "l":
-          return setScroll(0);
         default:
           return;
       }
@@ -451,111 +936,204 @@ export function App({ session }: AppProps): React.JSX.Element {
 
   const width = Math.max(columns, 20);
 
-  let panelTitle = "";
-  let panelLines: string[] = [];
-  let panelHint = "";
-  if (panel?.kind === "help") {
-    panelTitle = "Commands";
-    panelLines = slashCommandHelpLines();
-    panelHint = "any key closes";
-  } else if (panel?.kind === "threads") {
-    panelTitle = "Threads in this folder";
-    panelLines = threadPickerLines(panel.threads);
-    panelHint = "press a number to open · Esc closes";
+  const todos = todoLines(state);
+  const queuedPreview = state.queued
+    .slice(0, 3)
+    .map((message) => `↳ ${queuedText(message)}`);
+  const tasks = state.backgroundCommands.map(
+    (task) => `⏺ ${task.description} (${task.taskStatus ?? "running"})`,
+  );
+  const hints = hintLines(state, now);
+
+  let panel: {
+    title: string;
+    rows: readonly PickerRow[];
+    lines: readonly string[];
+    hint: string;
+    index: number | null;
+    color: string;
+  } | null = null;
+  if (picker !== null) {
+    const view = pickerView(picker, state);
+    panel = {
+      ...view,
+      index:
+        picker.kind === "help"
+          ? null
+          : Math.min(pickerIndex(picker), Math.max(view.rows.length - 1, 0)),
+      color: "gray",
+    };
   } else if (interactionView !== null) {
-    ({
-      title: panelTitle,
-      lines: panelLines,
-      hint: panelHint,
-    } = interactionLines(interactionView));
+    const view = interactionLines(interactionView);
+    panel = {
+      title: view.title,
+      rows: [],
+      lines: view.lines,
+      hint: view.hint,
+      index: null,
+      color: "yellow",
+    };
   }
-  const showPanel = panel !== null || interactionView !== null;
-  const panelRows = showPanel
-    ? countRows(
-        [panelTitle, ...panelLines, ...(panelHint ? [panelHint] : [])],
-        width - 4,
-      ) + 2
-    : 0;
+
+  const placeholder =
+    editing !== null
+      ? "Edit your message…"
+      : interactionView?.kind === "question"
+        ? "Type an answer…"
+        : state.threadId === null
+          ? "Describe the task…"
+          : running
+            ? "Steer the running turn…"
+            : "Reply…";
+
+  const menuLines = menu.map((item) =>
+    item.kind === "command"
+      ? `/${item.option.name}${item.option.argumentHint ? ` ${item.option.argumentHint}` : ""}  ${item.option.description}`
+      : `@${item.option.path}`,
+  );
+
   const inputRows = Math.min(
     countRows(
       editor.text === ""
         ? [""]
-        : editor.text.split("\n").map((line) => `› ${line} `),
-      width,
+        : editor.text.split("\n").map((line) => `${line} `),
+      width - 6,
     ),
     MAX_INPUT_ROWS,
   );
-  const noticeRows = state.notice !== null || state.busy !== null ? 1 : 0;
-  const transcriptHeight = Math.max(
-    rows - panelRows - inputRows - noticeRows - 2,
-    1,
-  );
-
-  const emptyTranscript =
-    state.threadId === null
-      ? `New thread in ${session.folder.folder}. Type a prompt and press Enter. /help lists commands.`
-      : "Loading…";
-  const transcriptRows = wrapToRows(
-    state.transcript === "" ? emptyTranscript : state.transcript,
-    width,
-  );
-  const view = sliceViewport(transcriptRows, transcriptHeight, scroll);
-  const topNote =
-    view.above > 0 || (view.offset === 0 && state.olderHistoryOmitted)
-      ? view.above > 0
-        ? `↑ ${view.above} more rows (PgUp)`
-        : "Older turns not loaded."
-      : null;
-  const visibleRows = topNote === null ? view.rows : view.rows.slice(1);
-
-  const placeholder =
-    interactionView?.kind === "question"
-      ? "Type an answer…"
-      : state.threadId === null
-        ? "Describe the task…"
-        : isRunning(state)
-          ? "Steer the running turn… (Esc stops)"
-          : "Reply…";
+  const reserved =
+    (running ? 1 + (state.thinking ? 1 : 0) : 0) +
+    todos.length +
+    (queuedPreview.length > 0 ? queuedPreview.length + 1 : 0) +
+    tasks.length +
+    countRows(hints, width) +
+    (panel === null
+      ? 0
+      : countRows(
+          [
+            panel.title,
+            ...panel.lines,
+            ...panel.rows.map((row) => row.label),
+            panel.hint,
+          ],
+          width - 4,
+        ) + 2) +
+    (state.notice !== null || state.busy !== null ? 1 : 0) +
+    (editing !== null ? 1 : 0) +
+    inputRows +
+    2 +
+    menuLines.length +
+    2;
+  const liveBudget = Math.max(rows - reserved - 2, 0);
+  const liveRows = wrapToRows(state.liveText, width);
+  const liveClipped = liveRows.length > liveBudget;
+  const liveVisible = liveClipped
+    ? liveRows.slice(liveRows.length - Math.max(liveBudget - 1, 0))
+    : liveRows;
 
   return (
-    <Box flexDirection="column" width={width} height={rows}>
-      <Box flexDirection="column" height={transcriptHeight} overflow="hidden">
-        {topNote !== null ? <Text dimColor>{topNote}</Text> : null}
-        <Text wrap="truncate">{visibleRows.join("\n")}</Text>
-      </Box>
-      {showPanel ? (
+    <>
+      <Static items={[...state.printed]}>
+        {(item) => (
+          <Box key={item.key} flexDirection="column" marginBottom={1}>
+            <Text>{item.text}</Text>
+          </Box>
+        )}
+      </Static>
+      <Box flexDirection="column" width={width}>
+        {liveClipped && liveBudget > 0 ? (
+          <Text dimColor wrap="truncate">
+            {`… ${liveRows.length - liveVisible.length} earlier lines of this turn print to scrollback when it ends`}
+          </Text>
+        ) : null}
+        {liveVisible.length > 0 ? (
+          <Text wrap="truncate">{liveVisible.join("\n")}</Text>
+        ) : null}
+        <WorkingLine state={state} />
+        {todos.length > 0 ? (
+          <Box flexDirection="column" paddingLeft={2}>
+            {todos.map((line, index) => (
+              <Text
+                key={index}
+                dimColor={line.startsWith("☒")}
+                strikethrough={line.startsWith("☒")}
+                wrap="truncate"
+              >
+                {line}
+              </Text>
+            ))}
+          </Box>
+        ) : null}
+        {tasks.map((line, index) => (
+          <Text key={`task-${index}`} color="blue" wrap="truncate">
+            {line}
+          </Text>
+        ))}
+        {queuedPreview.length > 0 ? (
+          <Box flexDirection="column">
+            <Text
+              dimColor
+            >{`${state.queued.length} queued · /queue sends one now or deletes it`}</Text>
+            {queuedPreview.map((line, index) => (
+              <Text key={`queued-${index}`} wrap="truncate">
+                {line}
+              </Text>
+            ))}
+          </Box>
+        ) : null}
+        {hints.map((line, index) => (
+          <Text key={`hint-${index}`} color="yellow">
+            {line}
+          </Text>
+        ))}
+        {panel !== null ? <Panel {...panel} /> : null}
+        {state.notice !== null || state.busy !== null ? (
+          <Text
+            color={state.notice?.kind === "error" ? "red" : undefined}
+            dimColor={state.notice === null}
+            wrap="truncate"
+          >
+            {state.busy ?? state.notice?.text}
+          </Text>
+        ) : null}
+        {editing !== null ? (
+          <Text color="yellow">
+            Editing your last message · Enter resends it · Esc cancels
+          </Text>
+        ) : null}
         <Box
-          flexDirection="column"
           borderStyle="round"
-          borderColor={interactionView !== null ? "yellow" : "gray"}
+          borderColor={editing !== null ? "yellow" : "gray"}
           paddingX={1}
+          flexDirection="row"
         >
-          <Text bold>{panelTitle}</Text>
-          {panelLines.map((line, index) => (
-            <Text key={index}>{line}</Text>
-          ))}
-          {panelHint ? <Text dimColor>{panelHint}</Text> : null}
+          <Box flexShrink={0}>
+            <Text>{"> "}</Text>
+          </Box>
+          <Box flexGrow={1} flexShrink={1}>
+            <EditorView editor={editor} placeholder={placeholder} />
+          </Box>
         </Box>
-      ) : null}
-      {noticeRows > 0 ? (
-        <Text
-          color={state.notice?.kind === "error" ? "red" : undefined}
-          dimColor={state.notice === null}
-          wrap="truncate"
-        >
-          {state.busy ?? state.notice?.text}
+        {menuLines.map((line, index) => (
+          <Text
+            key={`menu-${index}`}
+            color={index === menuSelected ? "cyan" : undefined}
+            dimColor={index !== menuSelected}
+            wrap="truncate"
+          >
+            {`  ${line}`}
+          </Text>
+        ))}
+        <Text wrap="truncate">
+          <Text color={modeColor(mode)}>{composerModeLabel(mode)}</Text>
+          <Text dimColor>
+            {" (shift+tab to cycle) · / for commands · @ for files"}
+          </Text>
         </Text>
-      ) : null}
-      <Text dimColor wrap="truncate">
-        {"─".repeat(width)}
-      </Text>
-      <EditorView editor={editor} placeholder={placeholder} />
-      <Text dimColor wrap="truncate">
-        {statusLine(state, session.folder.folder)}
-        {view.offset > 0
-          ? ` · scrolled ${view.offset} rows (PgDn / Ctrl+L)`
-          : ""}
-      </Text>
-    </Box>
+        <Text dimColor wrap="truncate">
+          {statusLine(state, session.folder.folder)}
+        </Text>
+      </Box>
+    </>
   );
 }

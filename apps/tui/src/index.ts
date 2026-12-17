@@ -109,7 +109,7 @@ export async function runTui(options: RunTuiOptions): Promise<RunTuiResult> {
   const instance = render(createElement(App, { session }), {
     stdout,
     stdin,
-    alternateScreen: true,
+    alternateScreen: false,
     exitOnCtrlC: false,
     kittyKeyboard: { mode: "auto" },
   });

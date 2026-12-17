@@ -1545,6 +1545,9 @@ importers:
       '@bb/domain':
         specifier: workspace:*
         version: link:../../packages/domain
+      '@bb/fuzzy-match':
+        specifier: workspace:*
+        version: link:../../packages/fuzzy-match
       '@bb/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk

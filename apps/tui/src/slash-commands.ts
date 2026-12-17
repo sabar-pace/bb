@@ -14,18 +14,44 @@ export const SLASH_COMMANDS: readonly SlashCommandSpec[] = [
   {
     name: "threads",
     usage: "/threads",
-    description: "List recent threads in this folder",
+    description: "Pick a recent thread in this folder",
   },
   {
     name: "open",
     usage: "/open <thread-id>",
     description: "Switch to another thread",
   },
+  {
+    name: "model",
+    usage: "/model",
+    description: "Pick the model and reasoning effort for the next message",
+  },
   { name: "stop", usage: "/stop", description: "Stop the running turn" },
+  { name: "retry", usage: "/retry", description: "Retry the failed turn" },
   {
     name: "compact",
     usage: "/compact",
     description: "Compact the thread's context",
+  },
+  {
+    name: "clear",
+    usage: "/clear",
+    description: "Start a fresh context in this thread",
+  },
+  {
+    name: "queue",
+    usage: "/queue",
+    description: "Send or delete queued messages",
+  },
+  {
+    name: "tasks",
+    usage: "/tasks",
+    description: "Stop running background commands",
+  },
+  {
+    name: "cancel-plan",
+    usage: "/cancel-plan",
+    description: "Leave plan mode without carrying out the plan",
   },
   {
     name: "move",
@@ -35,26 +61,54 @@ export const SLASH_COMMANDS: readonly SlashCommandSpec[] = [
   { name: "exit", usage: "/exit", description: "Leave the TUI" },
 ];
 
+type NoArgumentCommand =
+  | "help"
+  | "new"
+  | "threads"
+  | "model"
+  | "stop"
+  | "retry"
+  | "compact"
+  | "clear"
+  | "queue"
+  | "tasks"
+  | "cancel-plan"
+  | "exit";
+
+const NO_ARGUMENT_COMMANDS: ReadonlySet<string> = new Set<NoArgumentCommand>([
+  "help",
+  "new",
+  "threads",
+  "model",
+  "stop",
+  "retry",
+  "compact",
+  "clear",
+  "queue",
+  "tasks",
+  "cancel-plan",
+  "exit",
+]);
+
 export type SlashCommand =
-  | { readonly name: "help" }
-  | { readonly name: "new" }
-  | { readonly name: "threads" }
+  | { readonly name: NoArgumentCommand }
   | { readonly name: "open"; readonly threadId: string }
-  | { readonly name: "stop" }
-  | { readonly name: "compact" }
   | {
       readonly name: "move";
       readonly machine: string;
       readonly path: string | null;
-    }
-  | { readonly name: "exit" };
+    };
 
 export type SlashCommandParse =
   | { readonly kind: "prompt" }
   | { readonly kind: "command"; readonly command: SlashCommand }
+  | { readonly kind: "agent-command"; readonly name: string }
   | { readonly kind: "error"; readonly message: string };
 
-export function parseSlashCommand(input: string): SlashCommandParse {
+export function parseSlashCommand(
+  input: string,
+  agentCommands: ReadonlySet<string> = new Set(),
+): SlashCommandParse {
   const trimmed = input.trim();
   if (!trimmed.startsWith("/") || trimmed.startsWith("//")) {
     return { kind: "prompt" };
@@ -66,14 +120,15 @@ export function parseSlashCommand(input: string): SlashCommandParse {
     args.length > max
       ? { kind: "error", message: `Usage: ${usage ?? `/${name}`}` }
       : null;
+  if (NO_ARGUMENT_COMMANDS.has(name)) {
+    return (
+      tooMany(0) ?? {
+        kind: "command",
+        command: { name: name as NoArgumentCommand },
+      }
+    );
+  }
   switch (name) {
-    case "help":
-    case "new":
-    case "threads":
-    case "stop":
-    case "compact":
-      return tooMany(0) ?? { kind: "command", command: { name } };
-    case "exit":
     case "quit":
       return tooMany(0) ?? { kind: "command", command: { name: "exit" } };
     case "open": {
@@ -96,9 +151,12 @@ export function parseSlashCommand(input: string): SlashCommandParse {
       );
     }
     default:
+      if (agentCommands.has(rawName)) {
+        return { kind: "agent-command", name: rawName };
+      }
       return {
         kind: "error",
-        message: `Unknown command /${rawName}. Type /help for the list.`,
+        message: `Unknown command /${rawName}. Type / to see the list, or // to send a message that starts with a slash.`,
       };
   }
 }
@@ -114,7 +172,8 @@ export function slashCommandHelpLines(): string[] {
       (spec) => `${spec.usage.padEnd(width)}  ${spec.description}`,
     ),
     "",
-    "Enter sends · Shift+Enter, \\ then Enter or Ctrl+J adds a line · Esc stops the turn",
-    "PgUp/PgDn scroll · ↑/↓ earlier prompts · Ctrl+C clears, twice exits",
+    "Enter sends · Shift+Enter, Ctrl+J or \\ Enter adds a line · / commands · @ files",
+    "Shift+Tab cycles mode · Esc stops the turn · Esc Esc edits your last message",
+    "Ctrl+O shows tool details · ↑/↓ earlier prompts · Ctrl+C clears, twice exits",
   ];
 }

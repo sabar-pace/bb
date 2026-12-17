@@ -399,6 +399,48 @@ describe("timeline CLI rendering snapshots", () => {
     `);
   });
 
+  it("lays a turn out as bullets with a rendered reply", () => {
+    const event = createTimelineEventFactory({ threadId: "thread-1" });
+    const timeline = renderIdleTimeline([
+      event.clientTurnRequested({ text: "fix it\nplease" }),
+      event.turnStarted(),
+      event.commandStarted({ itemId: "cmd-test", command: "pnpm test" }),
+      event.commandCompleted({
+        itemId: "cmd-test",
+        command: "pnpm test",
+        exitCode: 0,
+      }),
+      event.assistantCompleted({
+        itemId: "msg-1",
+        text: "**Done**\nAll green.",
+      }),
+      event.turnCompleted(),
+    ]);
+
+    const text = formatThreadTimelineText(timeline.rows, {
+      color: false,
+      verbose: false,
+      layout: "bullets",
+      renderConversationText: (value, role) =>
+        role === "assistant" ? value.replaceAll("**", "") : value,
+    });
+
+    expect(text.replace(/\(\d+ms\)/, "(Nms)")).toBe(
+      [
+        "> fix it",
+        "  please",
+        "",
+        "⏺ Worked for (Nms)",
+        "  ⏺ Ran pnpm test",
+        "    $ pnpm test",
+        "    exit code 0",
+        "",
+        "⏺ Done",
+        "  All green.",
+      ].join("\n"),
+    );
+  });
+
   it("shows active bundle leaves in minimal output without verbose bodies", () => {
     const event = createTimelineEventFactory({ threadId: "thread-1" });
     const timeline = renderActiveTimeline([

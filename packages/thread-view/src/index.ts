@@ -3,6 +3,7 @@ export { parseAgentMessageEnvelope } from "./agent-message-envelope.js";
 export type {
   ConversationTextRenderer,
   ThreadTimelineTextFormat,
+  ThreadTimelineTextLayout,
 } from "./format-timeline-text.js";
 export { assertNever } from "./assert-never.js";
 export {

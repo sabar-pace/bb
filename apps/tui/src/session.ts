@@ -1,22 +1,47 @@
+import { randomUUID } from "node:crypto";
 import type {
+  AvailableModel,
   PendingInteraction,
   PendingInteractionResolution,
+  PermissionMode,
+  ReasoningLevel,
   ThreadListEntry,
+  ThreadQueuedMessage,
+  ThreadTimelineModelFallback,
+  ThreadTimelinePendingTodos,
 } from "@bb/domain";
 import type { BbRealtimeConnectionState, BbSdk } from "@bb/sdk";
-import type { ThreadResponse } from "@bb/server-contract";
-import { formatThreadTimelineText } from "@bb/thread-view";
+import type {
+  ProviderCommand,
+  ThreadResponse,
+  TimelineRow,
+  TimelineWorkflowWorkRow,
+} from "@bb/server-contract";
+import {
+  extractThinkingStatusLine,
+  formatThreadTimelineText,
+} from "@bb/thread-view";
+import {
+  buildPromptInput,
+  type AcceptedPath,
+  type ComposerMode,
+} from "./composer.js";
 import { threadsInFolder } from "./folder-target.js";
 import { renderMarkdown } from "./markdown.js";
+import { lastUserMessage, planPrinting, splitSegments } from "./segments.js";
 
 export interface TuiSdk {
   readonly threads: Pick<
     BbSdk["threads"],
+    | "cancelPlan"
+    | "clearContext"
     | "compact"
     | "defaultExecutionOptions"
+    | "editMessage"
     | "get"
     | "list"
     | "move"
+    | "retry"
     | "send"
     | "spawn"
     | "stop"
@@ -26,7 +51,20 @@ export interface TuiSdk {
       BbSdk["threads"]["interactions"],
       "list" | "resolve"
     >;
+    readonly queuedMessages: Pick<
+      BbSdk["threads"]["queuedMessages"],
+      "delete" | "list" | "send"
+    >;
+    readonly experimental_backgroundTasks: Pick<
+      BbSdk["threads"]["experimental_backgroundTasks"],
+      "stop"
+    >;
   };
+  readonly projects: Pick<
+    BbSdk["projects"],
+    "commands" | "newThreadExecution" | "paths"
+  >;
+  readonly providers: Pick<BbSdk["providers"], "models">;
   readonly environments: Pick<BbSdk["environments"], "get">;
   readonly hosts: Pick<BbSdk["hosts"], "list">;
   readonly subscribe: BbSdk["subscribe"];
@@ -45,22 +83,59 @@ export interface SessionNotice {
   readonly text: string;
 }
 
+export interface PrintedItem {
+  readonly key: string;
+  readonly text: string;
+}
+
+export interface ExecutionSettings {
+  readonly providerId: string | null;
+  readonly model: string | null;
+  readonly reasoningLevel: ReasoningLevel | null;
+  readonly permissionMode: PermissionMode | null;
+}
+
+export interface ComposerSettings {
+  readonly model: string | null;
+  readonly reasoningLevel: ReasoningLevel | null;
+  readonly mode: ComposerMode | null;
+}
+
 export interface SessionState {
   readonly threadId: string | null;
   readonly thread: ThreadResponse | null;
-  readonly transcript: string;
-  readonly olderHistoryOmitted: boolean;
+  readonly printed: readonly PrintedItem[];
+  readonly liveText: string;
+  readonly liveStartedAt: number | null;
   readonly interactions: readonly PendingInteraction[];
-  readonly model: string | null;
+  readonly queued: readonly ThreadQueuedMessage[];
+  readonly todos: ThreadTimelinePendingTodos | null;
+  readonly backgroundCommands: readonly TimelineWorkflowWorkRow[];
+  readonly modelFallback: ThreadTimelineModelFallback | null;
+  readonly planActive: boolean;
+  readonly thinking: string | null;
+  readonly lastUserMessage: string | null;
+  readonly execution: ExecutionSettings;
+  readonly composer: ComposerSettings;
+  readonly permissionCeiling: PermissionMode;
+  readonly models: readonly AvailableModel[];
+  readonly serverCommands: readonly ProviderCommand[];
+  readonly verbose: boolean;
   readonly machineName: string | null;
   readonly contextUsage: {
     readonly used: number;
     readonly window: number;
+    readonly compactionOfferAt: number | null;
   } | null;
   readonly connection: BbRealtimeConnectionState;
   readonly busy: string | null;
   readonly notice: SessionNotice | null;
 }
+
+export type TimelineFormatter = (
+  rows: readonly TimelineRow[],
+  options: { color: boolean; verbose: boolean },
+) => string;
 
 export interface SessionOptions {
   readonly sdk: TuiSdk;
@@ -69,53 +144,88 @@ export interface SessionOptions {
   readonly color: boolean;
   readonly segmentLimit?: number;
   readonly refreshGapMs?: number;
-  readonly formatTimeline?: (
-    rows: Parameters<typeof formatThreadTimelineText>[0],
-    color: boolean,
-  ) => string;
+  readonly formatTimeline?: TimelineFormatter;
 }
 
 const DEFAULT_SEGMENT_LIMIT = 20;
+const DEFAULT_REFRESH_GAP_MS = 100;
+const FOLDER_THREAD_PAGE = 100;
+const RUNNING_STATUSES = new Set(["active", "starting", "stopping"]);
 
-function defaultFormatTimeline(
-  rows: Parameters<typeof formatThreadTimelineText>[0],
-  color: boolean,
-): string {
-  return formatThreadTimelineText(rows, {
-    verbose: false,
+export const formatTimelineForTerminal: TimelineFormatter = (
+  rows,
+  { color, verbose },
+) =>
+  formatThreadTimelineText(rows, {
+    verbose,
     color,
+    layout: "bullets",
     renderConversationText: (text, role) =>
       role === "assistant" ? renderMarkdown(text, { color }) : text,
   });
-}
-const DEFAULT_REFRESH_GAP_MS = 100;
-const FOLDER_THREAD_PAGE = 100;
 
 export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-const INITIAL_STATE: SessionState = {
-  threadId: null,
-  thread: null,
-  transcript: "",
-  olderHistoryOmitted: false,
-  interactions: [],
+export function isRunning(thread: ThreadResponse | null): boolean {
+  return thread !== null && RUNNING_STATUSES.has(thread.status);
+}
+
+function dim(text: string, color: boolean): string {
+  return color ? `\x1b[2m${text}\x1b[22m` : text;
+}
+
+const NO_EXECUTION: ExecutionSettings = {
+  providerId: null,
   model: null,
-  machineName: null,
-  contextUsage: null,
-  connection: "connecting",
-  busy: null,
-  notice: null,
+  reasoningLevel: null,
+  permissionMode: null,
 };
 
+const NO_COMPOSER: ComposerSettings = {
+  model: null,
+  reasoningLevel: null,
+  mode: null,
+};
+
+function initialState(): SessionState {
+  return {
+    threadId: null,
+    thread: null,
+    printed: [],
+    liveText: "",
+    liveStartedAt: null,
+    interactions: [],
+    queued: [],
+    todos: null,
+    backgroundCommands: [],
+    modelFallback: null,
+    planActive: false,
+    thinking: null,
+    lastUserMessage: null,
+    execution: NO_EXECUTION,
+    composer: NO_COMPOSER,
+    permissionCeiling: "full",
+    models: [],
+    serverCommands: [],
+    verbose: false,
+    machineName: null,
+    contextUsage: null,
+    connection: "connecting",
+    busy: null,
+    notice: null,
+  };
+}
+
 export class ThreadSession {
-  private state: SessionState = INITIAL_STATE;
+  private state: SessionState = initialState();
   private readonly listeners = new Set<() => void>();
   private readonly unsubscribeConnection: () => void;
   private unsubscribeThread: (() => void) | null = null;
-
   private generation = 0;
+  private printedKeys = new Set<string>();
+  private olderNotePrinted = false;
   private refreshing: Promise<void> | null = null;
   private refreshQueued = false;
   private gapTimer: ReturnType<typeof setTimeout> | null = null;
@@ -129,7 +239,6 @@ export class ThreadSession {
       event: "realtime:connection",
       callback: (event) => {
         this.update({ connection: event.state });
-
         if (event.state === "connected" && event.reconnected) {
           this.scheduleRefresh();
         }
@@ -148,10 +257,18 @@ export class ThreadSession {
     return this.options.folder;
   }
 
+  private get color(): boolean {
+    return this.options.color;
+  }
+
   private update(patch: Partial<SessionState>): void {
     if (this.disposed) return;
     this.state = { ...this.state, ...patch };
     for (const listener of this.listeners) listener();
+  }
+
+  private print(key: string, text: string): void {
+    this.update({ printed: [...this.state.printed, { key, text }] });
   }
 
   setNotice(notice: SessionNotice | null): void {
@@ -161,11 +278,12 @@ export class ThreadSession {
   async open(threadId: string): Promise<void> {
     this.switchTo(threadId);
     await this.refreshNow();
-    void this.loadModel(threadId);
+    void this.loadComposerContext();
   }
 
   startNew(): void {
     this.switchTo(null);
+    void this.loadComposerContext();
   }
 
   private switchTo(threadId: string | null): void {
@@ -174,12 +292,26 @@ export class ThreadSession {
     this.unsubscribeThread = null;
     this.refreshQueued = false;
     this.environmentHost = null;
+    this.printedKeys = new Set();
+    this.olderNotePrinted = false;
+    const fresh = initialState();
     this.update({
-      ...INITIAL_STATE,
+      ...fresh,
+      printed: this.state.printed,
       connection: this.state.connection,
+      verbose: this.state.verbose,
+      composer: this.state.composer,
       threadId,
-      model: threadId === null ? this.options.folder.model : null,
     });
+    this.print(
+      `open:${this.generation}`,
+      dim(
+        threadId === null
+          ? `── New thread in ${this.options.folder.folder} ──`
+          : `── Thread ${threadId} ──`,
+        this.color,
+      ),
+    );
     if (threadId === null) return;
     this.unsubscribeThread = this.options.sdk.subscribe({
       event: "thread:changed",
@@ -220,34 +352,60 @@ export class ThreadSession {
     if (threadId === null) return;
     const generation = this.generation;
     const { sdk } = this.options;
+    const verbose = this.state.verbose;
     try {
       const [thread, timeline, interactions] = await Promise.all([
         sdk.threads.get({ threadId }),
         sdk.threads.timeline({
           threadId,
           segmentLimit: this.options.segmentLimit ?? DEFAULT_SEGMENT_LIMIT,
+          ...(verbose ? { includeNestedRows: true } : {}),
         }),
         sdk.threads.interactions.list({ threadId }),
       ]);
-      if (generation !== this.generation) return;
+      const queued =
+        (thread.queuedMessageCount ?? 0) > 0
+          ? await sdk.threads.queuedMessages.list({ threadId })
+          : [];
       const machineName = await this.machineNameFor(thread.environmentId);
       if (generation !== this.generation) return;
+      const pending = interactions.filter(
+        (interaction) => interaction.status === "pending",
+      );
+      this.render({
+        thread,
+        rows: timeline.rows,
+        pendingSteers: timeline.pendingSteers,
+        olderHistory: timeline.timelinePage.olderCursor !== null,
+        settled: !isRunning(thread) && pending.length === 0,
+        verbose,
+      });
       const usage = timeline.contextWindowUsage;
       this.update({
         thread,
-        transcript: (this.options.formatTimeline ?? defaultFormatTimeline)(
-          [...timeline.rows, ...timeline.pendingSteers],
-          this.options.color,
-        ),
-        olderHistoryOmitted: timeline.timelinePage.olderCursor !== null,
-        interactions: interactions.filter(
-          (interaction) => interaction.status === "pending",
-        ),
+        interactions: pending,
+        queued,
+        todos: timeline.pendingTodos,
+        backgroundCommands: timeline.activeBackgroundCommands,
+        modelFallback: timeline.modelFallback,
+        planActive: timeline.activePromptMode?.mode === "plan",
+        thinking: extractThinkingStatusLine(timeline.activeThinking?.text),
+        lastUserMessage: lastUserMessage(timeline.rows),
         machineName,
+        ...(timeline.providerCommands === null
+          ? {}
+          : { serverCommands: timeline.providerCommands }),
         contextUsage:
           usage === undefined
             ? null
-            : { used: usage.usedTokens, window: usage.modelContextWindow },
+            : {
+                used: usage.usedTokens,
+                window: usage.modelContextWindow,
+                compactionOfferAt:
+                  usage.compactionOfferAt === undefined
+                    ? null
+                    : Date.parse(usage.compactionOfferAt),
+              },
       });
     } catch (error: unknown) {
       if (generation !== this.generation) return;
@@ -258,6 +416,52 @@ export class ThreadSession {
         },
       });
     }
+  }
+
+  private render(args: {
+    thread: ThreadResponse;
+    rows: readonly TimelineRow[];
+    pendingSteers: readonly TimelineRow[];
+    olderHistory: boolean;
+    settled: boolean;
+    verbose: boolean;
+  }): void {
+    const format = this.options.formatTimeline ?? formatTimelineForTerminal;
+    const style = { color: this.color, verbose: args.verbose };
+    if (
+      args.olderHistory &&
+      !this.olderNotePrinted &&
+      this.printedKeys.size === 0
+    ) {
+      this.olderNotePrinted = true;
+      this.print(
+        `older:${this.generation}`,
+        dim(
+          `Older turns are not shown. Read them with: bb thread log --all ${args.thread.id}`,
+          this.color,
+        ),
+      );
+    }
+    const plan = planPrinting({
+      segments: splitSegments(args.rows),
+      settled: args.settled,
+      printedKeys: this.printedKeys,
+    });
+    for (const segment of plan.print) {
+      this.printedKeys.add(segment.key);
+      this.print(
+        `${this.generation}:${segment.key}`,
+        format(segment.rows, style),
+      );
+    }
+    const liveRows = [
+      ...plan.live.flatMap((segment) => segment.rows),
+      ...args.pendingSteers,
+    ];
+    this.update({
+      liveText: liveRows.length === 0 ? "" : format(liveRows, style),
+      liveStartedAt: plan.live[0]?.rows[0]?.createdAt ?? null,
+    });
   }
 
   private async machineNameFor(
@@ -277,16 +481,136 @@ export class ThreadSession {
     return this.hostNames.get(hostId) ?? hostId;
   }
 
-  private async loadModel(threadId: string): Promise<void> {
+  private async loadComposerContext(): Promise<void> {
+    const generation = this.generation;
+    const { sdk, folder } = this.options;
+    const threadId = this.state.threadId;
+    try {
+      let execution: ExecutionSettings = NO_EXECUTION;
+      if (threadId !== null) {
+        const options = await sdk.threads.defaultExecutionOptions({ threadId });
+        execution = {
+          providerId: this.state.thread?.providerId ?? null,
+          model: options?.model ?? null,
+          reasoningLevel: options?.reasoningLevel ?? null,
+          permissionMode: options?.permissionMode ?? null,
+        };
+      } else if (folder.projectId !== null) {
+        const next = await sdk.projects.newThreadExecution({
+          projectId: folder.projectId,
+          hostId: folder.hostId,
+          ...(folder.providerId === null
+            ? {}
+            : { providerId: folder.providerId }),
+          ...(folder.model === null ? {} : { model: folder.model }),
+        });
+        execution = {
+          ...NO_EXECUTION,
+          providerId: next.providerId,
+          model: next.model,
+        };
+      }
+      if (generation !== this.generation) return;
+      this.update({ execution });
+      const providerId =
+        execution.providerId ?? this.state.thread?.providerId ?? null;
+      const [catalog, commands] = await Promise.all([
+        sdk.providers.models({
+          hostId: folder.hostId,
+          ...(folder.projectId === null ? {} : { projectId: folder.projectId }),
+          ...(providerId === null ? {} : { providerId }),
+        }),
+        folder.projectId === null || providerId === null
+          ? Promise.resolve({ commands: [] as ProviderCommand[] })
+          : sdk.projects.commands({
+              projectId: folder.projectId,
+              provider: providerId,
+              hostId: folder.hostId,
+            }),
+      ]);
+      if (generation !== this.generation) return;
+      this.update({
+        permissionCeiling: catalog.permissionCeiling,
+        models: catalog.models,
+        ...(this.state.serverCommands.length === 0
+          ? { serverCommands: commands.commands }
+          : {}),
+      });
+    } catch {
+      return;
+    }
+  }
+
+  setComposer(patch: Partial<ComposerSettings>): void {
+    this.update({ composer: { ...this.state.composer, ...patch } });
+  }
+
+  effectiveMode(): ComposerMode {
+    return (
+      this.state.composer.mode ?? {
+        kind: "permission",
+        mode: this.state.execution.permissionMode ?? "accept-edits",
+      }
+    );
+  }
+
+  setVerbose(verbose: boolean): void {
+    this.update({ verbose });
+    this.scheduleRefresh();
+    if (verbose) void this.printLastTurnDetails();
+  }
+
+  private async printLastTurnDetails(): Promise<void> {
+    const threadId = this.state.threadId;
+    if (threadId === null) return;
     const generation = this.generation;
     try {
-      const options = await this.options.sdk.threads.defaultExecutionOptions({
+      const timeline = await this.options.sdk.threads.timeline({
         threadId,
+        segmentLimit: 1,
+        includeNestedRows: true,
       });
-      if (generation === this.generation) {
-        this.update({ model: options?.model ?? null });
-      }
-    } catch {}
+      const last = splitSegments(timeline.rows).at(-1);
+      if (generation !== this.generation || last === undefined) return;
+      const format = this.options.formatTimeline ?? formatTimelineForTerminal;
+      this.print(
+        `details:${randomUUID()}`,
+        `${dim("── Details of the last turn ──", this.color)}\n${format(
+          last.rows,
+          {
+            color: this.color,
+            verbose: true,
+          },
+        )}`,
+      );
+    } catch (error: unknown) {
+      this.update({ notice: { kind: "error", text: errorMessage(error) } });
+    }
+  }
+
+  async searchPaths(
+    query: string,
+  ): Promise<{ path: string; entryKind: "file" | "directory" }[]> {
+    const { sdk, folder } = this.options;
+    if (folder.projectId === null) return [];
+    const environmentId = this.state.thread?.environmentId ?? null;
+    const result = await sdk.projects.paths({
+      projectId: folder.projectId,
+      ...(environmentId === null
+        ? { hostId: folder.hostId }
+        : { environmentId }),
+      ...(query === "" ? {} : { query }),
+      includeFiles: true,
+      includeDirectories: true,
+      limit: 8,
+    });
+    return result.paths.map((entry) => ({
+      path:
+        entry.kind === "directory"
+          ? `${entry.path.replace(/\/+$/, "")}/`
+          : entry.path,
+      entryKind: entry.kind === "directory" ? "directory" : "file",
+    }));
   }
 
   private async act<T>(
@@ -304,13 +628,43 @@ export class ThreadSession {
     }
   }
 
-  async submitPrompt(text: string): Promise<void> {
-    const input = [{ type: "text" as const, text, mentions: [] }];
+  private sendOverrides(): {
+    model?: string;
+    reasoningLevel?: ReasoningLevel;
+    permissionMode?: PermissionMode;
+  } {
+    const { composer } = this.state;
+    return {
+      ...(composer.model === null ? {} : { model: composer.model }),
+      ...(composer.reasoningLevel === null
+        ? {}
+        : { reasoningLevel: composer.reasoningLevel }),
+      ...(composer.mode?.kind === "permission"
+        ? { permissionMode: composer.mode.mode }
+        : {}),
+    };
+  }
+
+  async submitPrompt(
+    text: string,
+    paths: readonly AcceptedPath[] = [],
+  ): Promise<void> {
+    const input = buildPromptInput({
+      text,
+      mode: this.effectiveMode(),
+      serverCommands: this.state.serverCommands,
+      paths,
+    });
     const threadId = this.state.threadId;
     const { sdk, folder } = this.options;
     if (threadId !== null) {
       await this.act("Sending…", async () => {
-        await sdk.threads.send({ threadId, input, mode: "steer-if-active" });
+        await sdk.threads.send({
+          threadId,
+          input,
+          mode: "steer-if-active",
+          ...this.sendOverrides(),
+        });
         await this.refreshNow();
       });
       return;
@@ -333,6 +687,7 @@ export class ThreadSession {
           ? {}
           : { providerId: folder.providerId }),
         ...(folder.model === null ? {} : { model: folder.model }),
+        ...this.sendOverrides(),
         input,
         environment: {
           type: "host",
@@ -341,7 +696,47 @@ export class ThreadSession {
         },
       }),
     );
-    if (created !== undefined) await this.open(created.id);
+    if (created !== undefined) await this.continueIn(created.id);
+  }
+
+  private async continueIn(threadId: string): Promise<void> {
+    this.generation += 1;
+    this.printedKeys = new Set();
+    this.update({ threadId });
+    this.unsubscribeThread?.();
+    this.unsubscribeThread = this.options.sdk.subscribe({
+      event: "thread:changed",
+      threadId,
+      callback: () => this.scheduleRefresh(),
+    });
+    await this.refreshNow();
+    void this.loadComposerContext();
+  }
+
+  async editLastMessage(text: string): Promise<void> {
+    const threadId = this.requireThread("Editing");
+    if (threadId === null) return;
+    await this.act("Editing your last message…", async () => {
+      await this.options.sdk.threads.editMessage({
+        threadId,
+        operationId: randomUUID(),
+        input: buildPromptInput({
+          text,
+          mode: this.effectiveMode(),
+          serverCommands: this.state.serverCommands,
+          paths: [],
+        }),
+        ...this.sendOverrides(),
+      });
+      this.print(
+        `edit:${randomUUID()}`,
+        dim(
+          "── Your last message was edited; the turn reruns below ──",
+          this.color,
+        ),
+      );
+      await this.refreshNow();
+    });
   }
 
   async stop(): Promise<void> {
@@ -358,6 +753,78 @@ export class ThreadSession {
     if (threadId === null) return;
     await this.act("Compacting…", async () => {
       await this.options.sdk.threads.compact({ threadId });
+      await this.refreshNow();
+    });
+  }
+
+  async clearContext(): Promise<void> {
+    const threadId = this.requireThread("/clear");
+    if (threadId === null) return;
+    await this.act("Clearing context…", async () => {
+      await this.options.sdk.threads.clearContext({ threadId });
+      await this.refreshNow();
+    });
+  }
+
+  async retry(): Promise<void> {
+    const threadId = this.requireThread("/retry");
+    if (threadId === null) return;
+    if (this.state.thread?.failedTurn === null) {
+      this.update({
+        notice: { kind: "error", text: "There is no failed turn to retry." },
+      });
+      return;
+    }
+    await this.act("Retrying…", async () => {
+      await this.options.sdk.threads.retry({ threadId });
+      await this.refreshNow();
+    });
+  }
+
+  async cancelPlan(): Promise<void> {
+    const threadId = this.requireThread("/cancel-plan");
+    if (threadId === null) return;
+    if (this.state.composer.mode?.kind === "plan")
+      this.setComposer({ mode: null });
+    await this.act("Leaving plan mode…", async () => {
+      await this.options.sdk.threads.cancelPlan({ threadId });
+      await this.refreshNow();
+    });
+  }
+
+  async sendQueuedNow(queuedMessageId: string): Promise<void> {
+    const threadId = this.requireThread("/queue");
+    if (threadId === null) return;
+    await this.act("Sending queued message…", async () => {
+      await this.options.sdk.threads.queuedMessages.send({
+        threadId,
+        queuedMessageId,
+        mode: "auto",
+      });
+      await this.refreshNow();
+    });
+  }
+
+  async deleteQueued(queuedMessageId: string): Promise<void> {
+    const threadId = this.requireThread("/queue");
+    if (threadId === null) return;
+    await this.act("Deleting queued message…", async () => {
+      await this.options.sdk.threads.queuedMessages.delete({
+        threadId,
+        queuedMessageId,
+      });
+      await this.refreshNow();
+    });
+  }
+
+  async stopBackgroundCommand(itemId: string): Promise<void> {
+    const threadId = this.requireThread("/tasks");
+    if (threadId === null) return;
+    await this.act("Stopping background command…", async () => {
+      await this.options.sdk.threads.experimental_backgroundTasks.stop({
+        threadId,
+        itemId,
+      });
       await this.refreshNow();
     });
   }

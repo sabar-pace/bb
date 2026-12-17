@@ -33,22 +33,21 @@ export function threadResponse(
     title: `Title ${id}`,
     titleFallback: null,
     status: "idle",
+    canEditMessages: true,
+    failedTurn: null,
+    queuedMessageCount: 0,
     ...overrides,
   };
 }
 
-function timelineResponse(rowCount: number) {
+export function userRow(index: number) {
   return {
-    rows: Array.from({ length: rowCount }, (_, index) => ({
-      id: `row_${index}`,
-    })),
-    pendingSteers: [],
-    timelinePage: { olderCursor: null },
-    contextWindowUsage: {
-      usedTokens: 12_000,
-      modelContextWindow: 200_000,
-      estimated: false,
-    },
+    id: `row_${index}`,
+    kind: "conversation",
+    role: "user",
+    initiator: "user",
+    text: `message ${index}`,
+    createdAt: 1_000 + index,
   };
 }
 
@@ -59,6 +58,8 @@ export function createFakeSdk() {
     callback: Callback;
   }[] = [];
   let timelineRows = 1;
+  let timelineExtras: Record<string, unknown> = {};
+  let threadExtras: Record<string, unknown> = {};
   let interactions: PendingInteraction[] = [];
   const holds: Deferred<void>[] = [];
   let holdReads = false;
@@ -66,7 +67,7 @@ export function createFakeSdk() {
 
   const threads = {
     get: vi.fn(async ({ threadId }: { threadId: string }) =>
-      threadResponse(threadId, { status: threadStatus }),
+      threadResponse(threadId, { status: threadStatus, ...threadExtras }),
     ),
     timeline: vi.fn(async () => {
       if (holdReads) {
@@ -74,26 +75,140 @@ export function createFakeSdk() {
         holds.push(hold);
         await hold.promise;
       }
-      return timelineResponse(timelineRows);
+      return {
+        rows: Array.from({ length: timelineRows }, (_, index) =>
+          userRow(index),
+        ),
+        pendingSteers: [],
+        timelinePage: { olderCursor: null },
+        contextWindowUsage: {
+          usedTokens: 12_000,
+          modelContextWindow: 200_000,
+          estimated: false,
+        },
+        activePromptMode: null,
+        activeThinking: null,
+        activeWorkflows: [],
+        activeBackgroundCommands: [],
+        pendingTodos: null,
+        providerCommands: null,
+        modelFallback: null,
+        ...timelineExtras,
+      };
     }),
     send: vi.fn(async () => ({ delivery: "sent" })),
     spawn: vi.fn(async () => threadResponse("thr_new")),
     stop: vi.fn(async () => ({})),
     compact: vi.fn(async () => ({})),
+    clearContext: vi.fn(async () => ({})),
+    cancelPlan: vi.fn(async () => ({})),
+    retry: vi.fn(async () => ({})),
+    editMessage: vi.fn(async () => ({})),
     move: vi.fn(async () => ({
       toPath: "/home/ubuntu/x",
       fileCount: 3,
       sessionMoved: true,
     })),
     list: vi.fn(async () => []),
-    defaultExecutionOptions: vi.fn(async () => ({ model: "opus" })),
+    defaultExecutionOptions: vi.fn(async () => ({
+      model: "opus",
+      reasoningLevel: "high",
+      permissionMode: "accept-edits",
+    })),
     interactions: {
       list: vi.fn(async () => interactions),
       resolve: vi.fn(async () => ({})),
     },
+    queuedMessages: {
+      list: vi.fn(async () => [
+        {
+          id: "queued_1",
+          content: [
+            { type: "text", text: "after that, run the tests", mentions: [] },
+          ],
+        },
+      ]),
+      send: vi.fn(async () => ({})),
+      delete: vi.fn(async () => ({})),
+    },
+    experimental_backgroundTasks: {
+      stop: vi.fn(async () => ({})),
+    },
+  };
+  const projects = {
+    commands: vi.fn(async () => ({
+      commands: [
+        {
+          name: "review",
+          source: "skill",
+          origin: "project",
+          description: "Review the diff",
+          argumentHint: null,
+          submitOnSelect: true,
+        },
+      ],
+    })),
+    paths: vi.fn(async () => ({
+      paths: [
+        {
+          kind: "file",
+          path: "src/index.ts",
+          name: "index.ts",
+          score: 1,
+          positions: [],
+          folderPath: "src",
+        },
+        {
+          kind: "directory",
+          path: "src/lib",
+          name: "lib",
+          score: 1,
+          positions: [],
+          folderPath: "src",
+        },
+      ],
+      truncated: false,
+    })),
+    newThreadExecution: vi.fn(async () => ({
+      providerId: "claude-code",
+      model: "opus",
+    })),
+  };
+  const providers = {
+    models: vi.fn(async () => ({
+      providers: [],
+      permissionCeiling: "full",
+      selectedOnlyModels: [],
+      modelLoadError: null,
+      models: [
+        {
+          id: "claude-code:opus",
+          model: "opus",
+          displayName: "Opus",
+          description: "Most capable",
+          supportedReasoningEfforts: [
+            { reasoningEffort: "low", description: "Fast" },
+            { reasoningEffort: "high", description: "Thorough" },
+          ],
+          defaultReasoningEffort: "high",
+          isDefault: true,
+        },
+        {
+          id: "claude-code:haiku",
+          model: "haiku",
+          displayName: "Haiku",
+          description: "Fastest",
+          supportedReasoningEfforts: [],
+          defaultReasoningEffort: "medium",
+          isDefault: false,
+        },
+      ],
+    })),
   };
   const sdk = {
     threads,
+    projects,
+    providers,
     environments: { get: vi.fn(async () => ({ hostId: "host_box" })) },
     hosts: {
       list: vi.fn(async () => [{ id: "host_box", name: "sabar-dev-box" }]),
@@ -111,6 +226,8 @@ export function createFakeSdk() {
   return {
     sdk: sdk as unknown as TuiSdk,
     threads,
+    projects,
+    providers,
     subscriptions,
     emit(event: string, payload: unknown = {}) {
       for (const subscription of [...subscriptions]) {
@@ -120,6 +237,12 @@ export function createFakeSdk() {
     },
     setTimelineRows(count: number) {
       timelineRows = count;
+    },
+    setTimelineExtras(extras: Record<string, unknown>) {
+      timelineExtras = extras;
+    },
+    setThreadExtras(extras: Record<string, unknown>) {
+      threadExtras = extras;
     },
     setInteractions(next: PendingInteraction[]) {
       interactions = next;
@@ -159,4 +282,8 @@ export function createSession(
     refreshGapMs: 0,
     formatTimeline: (rows) => `rows:${rows.length}`,
   });
+}
+
+export function printedTexts(session: ThreadSession): string[] {
+  return session.getState().printed.map((item) => item.text);
 }
