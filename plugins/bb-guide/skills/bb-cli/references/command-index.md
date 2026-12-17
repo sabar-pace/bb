@@ -171,6 +171,10 @@ It lists primary and selected-only models. Use `--selected-model <model-id>` to 
 - `bb terminal close`
 - `bb terminal stop`
 
+## tui
+
+- `bb tui`
+
 ## thread
 
 - `bb thread`

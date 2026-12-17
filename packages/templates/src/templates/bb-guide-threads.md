@@ -230,3 +230,17 @@ Lifecycle ownership:
   dependents; deleting it deletes them. Unarchive the owner before explicitly
   restoring a dependent. Stop does not cascade. Sidebar parents and ordinary
   forks keep their own policies.
+
+Terminal UI (for people at a terminal; agents use tell and log instead):
+  bb tui                    New thread in the current folder on this machine;
+                            the first prompt creates it in the project whose
+                            source holds the folder (--project to override)
+  bb tui -c                 Continue the newest thread that runs in this folder
+  bb tui <thread-id>        Open any thread
+    --provider <id>, --model <model>  Execution choices for a new thread
+
+  It shows the live transcript, takes prompts (they steer a running turn),
+  answers approvals with a key and questions by number, and has /new,
+  /threads, /open <id>, /stop, /compact, /move <machine> [path] and /exit.
+  Esc stops the running turn. It needs an interactive terminal and has no
+  --json output.

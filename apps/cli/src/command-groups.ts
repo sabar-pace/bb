@@ -83,6 +83,11 @@ export const CORE_COMMAND_GROUPS: readonly CommandGroup[] = [
     (m) => (program, deps) => m.registerTerminalCommands(program, deps.getUrl),
   ),
   group(
+    "tui",
+    () => import("./commands/tui.js"),
+    (m) => (program, deps) => m.registerTuiCommand(program, deps.getUrl),
+  ),
+  group(
     "thread",
     () => import("./commands/thread/index.js"),
     (m) => (program, deps) => m.registerThreadCommands(program, deps.getUrl),

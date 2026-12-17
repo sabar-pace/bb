@@ -19,6 +19,7 @@ export const RESERVED_BB_CLI_COMMANDS: readonly string[] = [
   "terminal",
   "theme",
   "thread",
+  "tui",
   "updates",
   "voice",
 ];

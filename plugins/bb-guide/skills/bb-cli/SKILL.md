@@ -24,7 +24,7 @@ bb status --json
 
 | Task                                                                      | Read                           |
 | ------------------------------------------------------------------------- | ------------------------------ |
-| Spawn, hand off, or fork threads; edit a sent message                     | `bb guide threads`             |
+| Spawn, hand off, or fork threads; edit a sent message; terminal UI        | `bb guide threads`             |
 | List, inspect, wait on, or open threads                                   | `bb guide thread-inspection`   |
 | Message threads, answer interactions, manage queues                       | `bb guide thread-messaging`    |
 | Stop, clear, compact, retry, archive, or delete threads                   | `bb guide thread-lifecycle`    |
