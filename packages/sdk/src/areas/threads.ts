@@ -75,6 +75,7 @@ import type {
   ResolveThreadMentionsResponse,
   RetryTurnRequest,
   RetryTurnResponse,
+  AdoptHistoryTurn,
   MoveThreadResponse,
   SendMessageRequest,
   SendMessageResponse,
@@ -401,6 +402,10 @@ export interface ThreadAdoptArgs {
   sessionId: string;
   title?: string;
   model?: string;
+  /** The session's earlier turns, oldest first, to show in the timeline. */
+  history?: AdoptHistoryTurn[];
+  /** Take the session from the bb thread that owns it, and archive that thread. */
+  replace?: boolean;
 }
 
 export interface ThreadMoveArgs extends ThreadActionArgs {
@@ -1712,6 +1717,8 @@ export function createThreadsArea(args: CreateSdkAreaArgs): ThreadsArea {
             sessionId: input.sessionId,
             ...(input.title === undefined ? {} : { title: input.title }),
             ...(input.model === undefined ? {} : { model: input.model }),
+            ...(input.history === undefined ? {} : { history: input.history }),
+            ...(input.replace === undefined ? {} : { replace: input.replace }),
           },
         }),
       );

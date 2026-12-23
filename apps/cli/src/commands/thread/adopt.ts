@@ -6,6 +6,10 @@ import { action, CliUsageError } from "../../action.js";
 import { createCliBbSdk } from "../../client.js";
 import { outputJson } from "../../command-result.js";
 import { findLocalProviderSession } from "../../provider-sessions.js";
+import {
+  readLocalProviderHistory,
+  type LocalProviderHistory,
+} from "../../provider-history.js";
 import { resolveMachineHostId } from "../machine.js";
 
 const RECENT_ACTIVITY_MS = 2 * 60 * 1000;
@@ -20,6 +24,8 @@ interface ThreadAdoptCommandOptions {
   title?: string;
   model?: string;
   check?: boolean;
+  history?: boolean;
+  replace?: boolean;
   json?: boolean;
 }
 
@@ -109,6 +115,11 @@ export function registerAdoptCommand(
       "Model for the next turns (default: the provider's default model)",
     )
     .option("--no-check", "Skip looking the session up on this machine first")
+    .option("--no-history", "Don't import the session's earlier messages")
+    .option(
+      "--replace",
+      "If a bb thread already owns the session, take it over and archive that thread",
+    )
     .option("--json", "Print machine-readable JSON output")
     .action(
       action(async (opts: ThreadAdoptCommandOptions) => {
@@ -187,6 +198,33 @@ export function registerAdoptCommand(
         const projectId =
           opts.project ??
           (await resolveProjectId({ serverUrl, hostId, folder }));
+        let history: LocalProviderHistory = { turns: [], omittedTurns: 0 };
+        if (opts.history !== false) {
+          if (isLocal) {
+            try {
+              history = await readLocalProviderHistory({
+                providerId: opts.provider,
+                folder,
+                sessionId,
+              });
+            } catch (error) {
+              const message =
+                error instanceof Error ? error.message : String(error);
+              warnings.push(
+                `Could not import the session's earlier messages: ${message}`,
+              );
+            }
+          } else {
+            warnings.push(
+              "Earlier messages were not imported: run the adopt on the machine the session is on to import them.",
+            );
+          }
+        }
+        if (history.omittedTurns > 0) {
+          warnings.push(
+            `The session is very long, so its oldest ${history.omittedTurns} turns were not imported.`,
+          );
+        }
         const thread = await createCliBbSdk(serverUrl).threads.adopt({
           projectId,
           hostId,
@@ -195,6 +233,8 @@ export function registerAdoptCommand(
           sessionId,
           ...(opts.title === undefined ? {} : { title: opts.title }),
           ...(opts.model === undefined ? {} : { model: opts.model }),
+          ...(history.turns.length === 0 ? {} : { history: history.turns }),
+          ...(opts.replace === true ? { replace: true } : {}),
         });
         if (
           outputJson(opts, {
@@ -202,6 +242,7 @@ export function registerAdoptCommand(
             threadId: thread.id,
             sessionId,
             path: folder,
+            importedTurns: history.turns.length,
             warnings,
           })
         ) {
@@ -210,6 +251,9 @@ export function registerAdoptCommand(
         console.log(
           `Adopted ${opts.provider} session ${sessionId} as thread ${thread.id} in ${folder}.`,
         );
+        if (history.turns.length > 0) {
+          console.log(`Imported ${history.turns.length} earlier turns.`);
+        }
         console.log(`Continue it with: bb tui ${thread.id}`);
         for (const warning of warnings) console.error(`Warning: ${warning}`);
       }),

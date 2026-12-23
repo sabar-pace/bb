@@ -440,6 +440,53 @@ export type MoveThreadRequest = z.infer<typeof moveThreadRequestSchema>;
  * `codex` run in a terminal): create an idle thread in `path` on `hostId`
  * whose next turn resumes that session instead of starting a new one.
  */
+const adoptHistoryTimeSchema = z.number().int().nonnegative();
+export const adoptHistoryEntrySchema = z.discriminatedUnion("kind", [
+  z
+    .object({
+      kind: z.literal("user"),
+      at: adoptHistoryTimeSchema,
+      text: z.string().min(1),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal("agent"),
+      at: adoptHistoryTimeSchema,
+      text: z.string().min(1),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal("command"),
+      at: adoptHistoryTimeSchema,
+      command: z.string().min(1),
+      failed: z.boolean(),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal("tool"),
+      at: adoptHistoryTimeSchema,
+      name: z.string().min(1),
+      detail: z.string().nullable(),
+      failed: z.boolean(),
+    })
+    .strict(),
+  z
+    .object({ kind: z.literal("compaction"), at: adoptHistoryTimeSchema })
+    .strict(),
+]);
+export type AdoptHistoryEntry = z.infer<typeof adoptHistoryEntrySchema>;
+
+export const adoptHistoryTurnSchema = z
+  .object({
+    status: z.enum(["completed", "failed", "interrupted"]),
+    entries: z.array(adoptHistoryEntrySchema).min(1),
+  })
+  .strict();
+export type AdoptHistoryTurn = z.infer<typeof adoptHistoryTurnSchema>;
+
 export const adoptThreadRequestSchema = z
   .object({
     projectId: z.string().min(1),
@@ -452,6 +499,10 @@ export const adoptThreadRequestSchema = z
     title: z.string().min(1).max(200).optional(),
     /** The model to use from the next turn; default: the provider's default model. */
     model: z.string().min(1).optional(),
+    /** The session's earlier turns, oldest first, to show in the thread's timeline. */
+    history: z.array(adoptHistoryTurnSchema).max(20_000).optional(),
+    /** Take the session from the bb thread that owns it, and archive that thread. */
+    replace: z.boolean().optional(),
   })
   .strict();
 export type AdoptThreadRequest = z.infer<typeof adoptThreadRequestSchema>;

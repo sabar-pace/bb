@@ -771,6 +771,8 @@ export function registerThreadActionRoutes(app: Hono, deps: AppDeps): void {
       sessionId: payload.sessionId,
       title: payload.title ?? null,
       model: payload.model ?? null,
+      history: payload.history ?? [],
+      replace: payload.replace ?? false,
     });
     return context.json(toThreadResponseFromThread(deps, { thread }), 201);
   });

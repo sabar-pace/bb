@@ -299,6 +299,7 @@ export type AppendStoredThreadEventArgs<
     scope: ThreadEventScope;
     threadId: string;
     type: TEventType;
+    createdAt?: number;
   };
 }[TType];
 
@@ -1234,7 +1235,7 @@ export function appendStoredThreadEventsInTransaction(
     insertStoredEventRow(db, {
       attachmentOwnership: "required",
       conflict: "error",
-      createdAt: now,
+      createdAt: args.createdAt ?? now,
       writtenAt: now,
       data: JSON.stringify(args.data),
       environmentId: args.environmentId ?? null,
@@ -5265,6 +5266,30 @@ export function findProviderThreadOwners(
   );
   if (claim === undefined) return [];
   return claim.kind === "owned" ? [claim.threadId] : claim.threadIds;
+}
+
+export function releaseProviderThreadClaimsInTransaction(
+  db: DbTransaction,
+  args: { providerThreadId: string; threadIds: readonly string[] },
+): void {
+  if (args.threadIds.length === 0) return;
+  const released = db
+    .select({ id: events.id, threadId: events.threadId })
+    .from(events)
+    .where(
+      and(
+        eq(events.type, "thread/identity"),
+        eq(events.providerThreadId, args.providerThreadId),
+      ),
+    )
+    .all()
+    .filter((row) => args.threadIds.includes(row.threadId));
+  for (const row of released) {
+    db.delete(events).where(eq(events.id, row.id)).run();
+  }
+  for (const threadId of new Set(released.map((row) => row.threadId))) {
+    bumpThreadEventRewriteGeneration(db, threadId);
+  }
 }
 
 function classifyClaim(

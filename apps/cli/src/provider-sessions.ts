@@ -40,6 +40,18 @@ function claudeProjectsDir(sessionEnv: LocalSessionEnv): string {
   );
 }
 
+export function claudeSessionFile(
+  sessionEnv: LocalSessionEnv,
+  folder: string,
+  sessionId: string,
+): string {
+  return join(
+    claudeProjectsDir(sessionEnv),
+    claudeProjectDirName(folder),
+    `${sessionId}.jsonl`,
+  );
+}
+
 function codexSessionsDirs(sessionEnv: LocalSessionEnv): string[] {
   const home = resolve(
     sessionEnv.env.CODEX_HOME || join(sessionEnv.homeDir, ".codex"),

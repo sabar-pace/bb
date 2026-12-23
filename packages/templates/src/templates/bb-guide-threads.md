@@ -207,15 +207,21 @@ Adopting a session started outside bb:
     --model <model>          Model for the next turns (default: the provider's default)
     --title <title>          Thread title
     --no-check               Skip looking the session up on this machine first
+    --no-history             Don't import the session's earlier messages
+    --replace                If a bb thread already owns the session, take it over
+                             and archive that thread
 
   Creates an idle thread in the session's folder whose next message resumes
   that session, for example a `claude` or `codex` conversation from a
-  terminal. The thread's timeline starts empty; the agent keeps its own
-  history. On this machine the CLI first checks that the session exists and
+  terminal. On the session's own machine the thread also shows the earlier
+  conversation: your messages, the agent's replies, and the commands and tools
+  it ran, without their output. Messages imported this way can't be edited or
+  forked from. On this machine the CLI first checks that the session exists and
   ran in that folder (Claude Code and Codex session files, `grok sessions
   list`), and warns when it was written in the last two minutes: close the
   terminal program before the first message, because two programs writing one
-  session corrupt it. A session already used by a bb thread is refused. Pi
+  session corrupt it. A session already used by a bb thread is refused
+  unless you pass --replace; the thread that owns it must not be running. Pi
   sessions can't be adopted.
 
 Editing a sent message:
