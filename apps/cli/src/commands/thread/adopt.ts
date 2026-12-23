@@ -70,6 +70,7 @@ async function resolveProjectId(args: {
 
 function minutesAgo(at: number): string {
   const seconds = Math.max(0, Math.round((Date.now() - at) / 1000));
+  if (seconds < 10) return "a few seconds ago";
   return seconds < 90
     ? `${seconds} seconds ago`
     : `${Math.round(seconds / 60)} minutes ago`;
