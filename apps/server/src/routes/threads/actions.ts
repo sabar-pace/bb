@@ -46,6 +46,7 @@ import {
 } from "../../services/plugins/plugin-thread-events.js";
 import { toThreadQueuedMessage } from "../../services/threads/thread-queued-messages.js";
 import { retryFailedTurn } from "../../services/threads/turn-retry.js";
+import { adoptThread } from "../../services/threads/thread-adopt.js";
 import { moveThread } from "../../services/threads/thread-move.js";
 import { regenerateThreadTitle } from "../../services/threads/title-generation.js";
 import {
@@ -758,6 +759,20 @@ export function registerThreadActionRoutes(app: Hono, deps: AppDeps): void {
       stop: payload.stop,
     });
     return context.json({ ok: true as const, ...result });
+  });
+
+  post(routes.adopt, async (context, payload) => {
+    const thread = await adoptThread(deps, {
+      createdByUserId: getRequestUser(context),
+      projectId: payload.projectId,
+      hostId: payload.hostId,
+      path: payload.path,
+      providerId: payload.providerId,
+      sessionId: payload.sessionId,
+      title: payload.title ?? null,
+      model: payload.model ?? null,
+    });
+    return context.json(toThreadResponseFromThread(deps, { thread }), 201);
   });
 
   post(routes.restoreEnvironment, (context) => {

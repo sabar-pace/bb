@@ -233,6 +233,7 @@ export type ThreadDescendantsListResult = ThreadDescendantsListResponse;
 export type ThreadCascadeListResult = ThreadCascadeListResponse;
 export type ThreadSpawnResult = ThreadResponse;
 export type ThreadForkResult = ThreadResponse;
+export type ThreadAdoptResult = ThreadResponse;
 export type ThreadInteractionGetResult = PendingInteraction;
 export type ThreadInteractionListResult = ThreadPendingInteractionsResponse;
 export type ThreadInteractionResolveResult = PendingInteraction;
@@ -386,6 +387,20 @@ export interface ThreadRetryArgs {
 export interface ThreadActionArgs {
   signal?: AbortSignal;
   threadId: string;
+}
+
+export interface ThreadAdoptArgs {
+  signal?: AbortSignal;
+  projectId: string;
+  /** The machine the session ran on. */
+  hostId: string;
+  /** The folder the session ran in. */
+  path: string;
+  providerId: string;
+  /** The provider's own session id, such as a Claude Code session UUID. */
+  sessionId: string;
+  title?: string;
+  model?: string;
 }
 
 export interface ThreadMoveArgs extends ThreadActionArgs {
@@ -823,6 +838,11 @@ export interface ThreadsArea {
   delete(args: ThreadDeleteArgs): Promise<ThreadDeleteResult>;
   editMessage(args: ThreadEditMessageArgs): Promise<ThreadEditMessageResult>;
   events: ThreadEventsArea;
+  /**
+   * Adopt an agent session that started outside bb: create an idle thread in
+   * the session's folder whose next turn resumes that session.
+   */
+  adopt(args: ThreadAdoptArgs): Promise<ThreadAdoptResult>;
   fork(args: ThreadForkArgs): Promise<ThreadForkResult>;
   get(args: ThreadGetArgs): Promise<ThreadGetResult>;
   getPluginMetadata(
@@ -1681,6 +1701,21 @@ export function createThreadsArea(args: CreateSdkAreaArgs): ThreadsArea {
       );
     },
     events,
+    async adopt(input) {
+      return transport.readJson(
+        transport.api.v1.threads.adopt.$post({
+          json: {
+            projectId: input.projectId,
+            hostId: input.hostId,
+            path: input.path,
+            providerId: input.providerId,
+            sessionId: input.sessionId,
+            ...(input.title === undefined ? {} : { title: input.title }),
+            ...(input.model === undefined ? {} : { model: input.model }),
+          },
+        }),
+      );
+    },
     async fork(input) {
       return transport.readJson(
         transport.api.v1.threads.fork.$post({

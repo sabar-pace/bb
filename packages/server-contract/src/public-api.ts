@@ -200,6 +200,7 @@ import {
   type SendMessageRequest,
   type RetryTurnRequest,
   type RetryTurnResponse,
+  type AdoptThreadRequest,
   type MoveThreadRequest,
   type MoveThreadResponse,
   type SendMessageResponse,
@@ -378,6 +379,7 @@ import {
   resolveThreadMentionsRequestSchema,
   respondPluginInteractionRequestSchema,
   retryTurnRequestSchema,
+  adoptThreadRequestSchema,
   moveThreadRequestSchema,
   sendMessageRequestSchema,
   editMessageRequestSchema,
@@ -1569,6 +1571,18 @@ export const publicApiRoutes = {
       method: "post",
       request: jsonRequest<EmptyInput, CreateThreadRequest>(
         createThreadRequestSchema,
+      ),
+      response: jsonResponse<ThreadResponse>({ status: 201 }),
+    }),
+    /**
+     * Adopt an agent session that started outside bb: create an idle thread
+     * in the session's folder whose next turn resumes it.
+     */
+    adopt: defineRoute({
+      path: "/threads/adopt",
+      method: "post",
+      request: jsonRequest<EmptyInput, AdoptThreadRequest>(
+        adoptThreadRequestSchema,
       ),
       response: jsonResponse<ThreadResponse>({ status: 201 }),
     }),

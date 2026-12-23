@@ -5253,6 +5253,20 @@ function readStoredProviderThreadClaim(
     : { kind: "tied", threadIds: claimantThreadIds };
 }
 
+export function findProviderThreadOwners(
+  db: DbQueryConnection,
+  scope: { hostId: string; providerId: string },
+  providerThreadId: string,
+): string[] {
+  const claim = readStoredProviderThreadClaim(
+    db,
+    { ...scope, threadId: "" },
+    providerThreadId,
+  );
+  if (claim === undefined) return [];
+  return claim.kind === "owned" ? [claim.threadId] : claim.threadIds;
+}
+
 function classifyClaim(
   claim: StoredProviderThreadClaim | undefined,
   threadId: string,

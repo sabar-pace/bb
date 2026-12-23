@@ -227,7 +227,7 @@ export async function provisionUnmanagedEnvironmentForPath(
   args: {
     hostId: string;
     path: string;
-    thread: Thread;
+    thread: Pick<Thread, "projectId">;
   },
 ): Promise<ReadyEnvironment | ToolCallResponse> {
   const environment = createEnvironment(deps.db, deps.hub, {

@@ -435,6 +435,27 @@ export const moveThreadRequestSchema = z
   .strict();
 export type MoveThreadRequest = z.infer<typeof moveThreadRequestSchema>;
 
+/**
+ * Adopt an agent session that started outside bb (for example `claude` or
+ * `codex` run in a terminal): create an idle thread in `path` on `hostId`
+ * whose next turn resumes that session instead of starting a new one.
+ */
+export const adoptThreadRequestSchema = z
+  .object({
+    projectId: z.string().min(1),
+    hostId: z.string().min(1),
+    /** The folder the session ran in. */
+    path: z.string().min(1),
+    providerId: z.string().min(1),
+    /** The provider's own session id, such as a Claude Code session UUID. */
+    sessionId: z.string().regex(/^[A-Za-z0-9._:-]{1,200}$/u),
+    title: z.string().min(1).max(200).optional(),
+    /** The model to use from the next turn; default: the provider's default model. */
+    model: z.string().min(1).optional(),
+  })
+  .strict();
+export type AdoptThreadRequest = z.infer<typeof adoptThreadRequestSchema>;
+
 export const moveThreadResponseSchema = z
   .object({
     ok: z.literal(true),

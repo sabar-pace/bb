@@ -421,6 +421,7 @@ type ExpectedThreadsKey =
   | "getPluginMetadata"
   | "updatePluginMetadata"
   | "context"
+  | "adopt"
   | "archive"
   | "archiveAll"
   | "cancelPlan"
